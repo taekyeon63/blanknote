@@ -1,0 +1,541 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net (Default-Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Primitive Helpers ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isSignedInVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isAdminEmail() {
+      return isSignedInVerified() && request.auth.token.email == '2004ttgg@gmail.com';
+    }
+
+    function isAdmin() {
+      return isAdminEmail()
+        || (isSignedInVerified() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidDateKey(val) {
+      return val is string && val.size() == 10 && val.matches('^\\d{4}-\\d{2}-\\d{2}$');
+    }
+
+    function isCommunityMaintenanceActive() {
+      return exists(/databases/$(database)/documents/systemSettings/maintenance)
+        && (
+          get(/databases/$(database)/documents/systemSettings/maintenance).data.globalMaintenance == true
+          || get(/databases/$(database)/documents/systemSettings/maintenance).data.disableCommunity == true
+        );
+    }
+
+    // --- Validation Blueprints ---
+    function isValidUserProfile(data, userId) {
+      return data.ownerId is string
+        && data.ownerId == userId
+        && isValidId(data.ownerId)
+        && data.displayName is string
+        && data.displayName.size() >= 1
+        && data.displayName.size() <= 100
+        && data.dailyGoalMinutes is int
+        && data.dailyGoalMinutes >= 5
+        && data.dailyGoalMinutes <= 600
+        && data.dailyGoalBlanks is int
+        && data.dailyGoalBlanks >= 1
+        && data.dailyGoalBlanks <= 1000
+        && data.streakDays is int
+        && data.streakDays >= 0
+        && data.streakDays <= 10000
+        && (!('lastStudyDate' in data) || (data.lastStudyDate is string && data.lastStudyDate.size() <= 20))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUserPrivateInfo(data, userId) {
+      return data.ownerId is string
+        && data.ownerId == userId
+        && isValidId(data.ownerId)
+        && data.email is string
+        && data.email.size() >= 3
+        && data.email.size() <= 200
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBlankTest(data, testId) {
+      return data.id is string
+        && data.id == testId
+        && isValidId(data.id)
+        && data.ownerId is string
+        && data.ownerId == request.auth.uid
+        && isValidId(data.ownerId)
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 120
+        && data.subject is string
+        && data.subject.size() >= 1
+        && data.subject.size() <= 60
+        && data.sourcePageCount is int
+        && data.sourcePageCount >= 0
+        && data.sourcePageCount <= 50
+        && data.totalBlanks is int
+        && data.totalBlanks >= 1
+        && data.totalBlanks <= 1000
+        && data.bestScore is int
+        && data.bestScore >= 0
+        && data.bestScore <= 100
+        && data.attemptCount is int
+        && data.attemptCount >= 0
+        && data.attemptCount <= 10000
+        && (!('shareId' in data) || (data.shareId is string && isValidId(data.shareId)))
+        && (!('communityPostId' in data) || (data.communityPostId is string && isValidId(data.communityPostId)))
+        && data.items is list
+        && data.items.size() >= 1
+        && data.items.size() <= 80
+        && data.items[0] is map
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWrongNote(data, noteId) {
+      return data.id is string
+        && data.id == noteId
+        && isValidId(data.id)
+        && data.ownerId is string
+        && data.ownerId == request.auth.uid
+        && isValidId(data.ownerId)
+        && data.testId is string
+        && isValidId(data.testId)
+        && data.testTitle is string
+        && data.testTitle.size() >= 1
+        && data.testTitle.size() <= 120
+        && data.subject is string
+        && data.subject.size() >= 1
+        && data.subject.size() <= 60
+        && data.contextText is string
+        && data.contextText.size() >= 1
+        && data.contextText.size() <= 1500
+        && data.correctAnswer is string
+        && data.correctAnswer.size() >= 1
+        && data.correctAnswer.size() <= 200
+        && data.lastUserAnswer is string
+        && data.lastUserAnswer.size() <= 200
+        && data.explanation is string
+        && data.explanation.size() <= 600
+        && data.wrongCount is int
+        && data.wrongCount >= 1
+        && data.wrongCount <= 1000
+        && data.correctStreak is int
+        && data.correctStreak >= 0
+        && data.correctStreak <= 100
+        && data.status in ['active', 'mastered']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStudyLog(data, logId) {
+      return data.id is string
+        && data.id == logId
+        && isValidId(data.id)
+        && data.ownerId is string
+        && data.ownerId == request.auth.uid
+        && isValidId(data.ownerId)
+        && isValidDateKey(data.dateKey)
+        && data.testId is string
+        && isValidId(data.testId)
+        && data.testTitle is string
+        && data.testTitle.size() >= 1
+        && data.testTitle.size() <= 120
+        && data.subject is string
+        && data.subject.size() >= 1
+        && data.subject.size() <= 60
+        && data.mode in ['memorize', 'test', 'wrong_review']
+        && data.durationSeconds is int
+        && data.durationSeconds >= 1
+        && data.durationSeconds <= 86400
+        && data.totalBlanks is int
+        && data.totalBlanks >= 0
+        && data.totalBlanks <= 1000
+        && data.correctCount is int
+        && data.correctCount >= 0
+        && data.correctCount <= 1000
+        && data.accuracy is int
+        && data.accuracy >= 0
+        && data.accuracy <= 100
+        && data.createdAt is timestamp;
+    }
+
+    function isValidSharedTest(data, shareId) {
+      return data.id is string
+        && data.id == shareId
+        && isValidId(data.id)
+        && data.ownerId is string
+        && data.ownerId == request.auth.uid
+        && isValidId(data.ownerId)
+        && data.sourceTestId is string
+        && isValidId(data.sourceTestId)
+        && data.authorName is string
+        && data.authorName.size() >= 1
+        && data.authorName.size() <= 100
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 120
+        && data.subject is string
+        && data.subject.size() >= 1
+        && data.subject.size() <= 60
+        && data.totalBlanks is int
+        && data.totalBlanks >= 1
+        && data.totalBlanks <= 1000
+        && data.items is list
+        && data.items.size() >= 1
+        && data.items.size() <= 80
+        && data.items[0] is map
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCommunityPost(data, postId) {
+      return data.id is string
+        && data.id == postId
+        && isValidId(data.id)
+        && data.ownerId is string
+        && isValidId(data.ownerId)
+        && data.sourceTestId is string
+        && isValidId(data.sourceTestId)
+        && data.authorName is string
+        && data.authorName.size() >= 1
+        && data.authorName.size() <= 100
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 120
+        && data.subject is string
+        && data.subject.size() >= 1
+        && data.subject.size() <= 60
+        && data.description is string
+        && data.description.size() <= 300
+        && data.quizStyle in ['blank', 'exam']
+        && data.totalBlanks is int
+        && data.totalBlanks >= 1
+        && data.totalBlanks <= 1000
+        && data.itemCount is int
+        && data.itemCount >= 1
+        && data.itemCount <= 80
+        && data.visibility in ['public', 'hidden']
+        && data.items is list
+        && data.items.size() >= 1
+        && data.items.size() <= 80
+        && data.items[0] is map
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAiInsight(data, insightId) {
+      return data.id is string
+        && data.id == insightId
+        && isValidId(data.id)
+        && data.ownerId is string
+        && data.ownerId == request.auth.uid
+        && isValidId(data.ownerId)
+        && isValidDateKey(data.dateKey)
+        && data.summaryFeedback is string
+        && data.summaryFeedback.size() >= 1
+        && data.summaryFeedback.size() <= 2000
+        && data.strengths is list
+        && data.strengths.size() >= 1
+        && data.strengths.size() <= 5
+        && data.strengths[0] is string
+        && data.focusAreas is list
+        && data.focusAreas.size() >= 1
+        && data.focusAreas.size() <= 5
+        && data.focusAreas[0] is string
+        && data.recommendedMinutes is int
+        && data.recommendedMinutes >= 10
+        && data.recommendedMinutes <= 300
+        && data.recommendedBlanks is int
+        && data.recommendedBlanks >= 5
+        && data.recommendedBlanks <= 500
+        && data.routineTip is string
+        && data.routineTip.size() >= 1
+        && data.routineTip.size() <= 600
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSystemMaintenance(data, settingId) {
+      return data.id is string
+        && data.id == settingId
+        && data.id == 'maintenance'
+        && data.globalMaintenance is bool
+        && data.maintenanceMessage is string
+        && data.maintenanceMessage.size() <= 300
+        && data.disableAiQuiz is bool
+        && data.disableLocalCreate is bool
+        && data.disableCommunity is bool
+        && data.disableStudy is bool
+        && data.updatedBy is string
+        && data.updatedBy == request.auth.uid
+        && isValidId(data.updatedBy)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAdminRole(data, adminId) {
+      return data.id is string
+        && data.id == adminId
+        && isValidId(data.id)
+        && data.email is string
+        && data.email.size() >= 3
+        && data.email.size() <= 200
+        && data.grantedBy is string
+        && data.grantedBy == request.auth.uid
+        && isValidId(data.grantedBy)
+        && data.createdAt is timestamp;
+    }
+
+    // --- Collection Rules ---
+
+    match /users/{userId}/profile/{docId} {
+      allow get: if isValidId(userId) && isValidId(docId) && isOwner(userId);
+      allow list: if isOwner(userId);
+      allow create: if isSignedInVerified()
+        && isValidId(userId)
+        && docId == 'public'
+        && isOwner(userId)
+        && incoming().keys().hasAll(['ownerId', 'displayName', 'dailyGoalMinutes', 'dailyGoalBlanks', 'streakDays', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['ownerId', 'displayName', 'dailyGoalMinutes', 'dailyGoalBlanks', 'streakDays', 'lastStudyDate', 'createdAt', 'updatedAt'])
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedInVerified()
+        && isValidId(userId)
+        && docId == 'public'
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'dailyGoalMinutes', 'dailyGoalBlanks', 'streakDays', 'lastStudyDate', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    match /users/{userId}/private/{docId} {
+      allow get: if isValidId(userId) && isValidId(docId) && isOwner(userId);
+      allow list: if isOwner(userId);
+      allow create: if isSignedInVerified()
+        && isValidId(userId)
+        && docId == 'info'
+        && isOwner(userId)
+        && incoming().keys().hasAll(['ownerId', 'email', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['ownerId', 'email', 'createdAt', 'updatedAt'])
+        && isValidUserPrivateInfo(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedInVerified()
+        && isValidId(userId)
+        && docId == 'info'
+        && isOwner(userId)
+        && isValidUserPrivateInfo(incoming(), userId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    match /tests/{testId} {
+      allow get: if isValidId(testId) && isSignedIn() && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow create: if isSignedInVerified()
+        && isValidId(testId)
+        && incoming().keys().hasAll(['id', 'ownerId', 'title', 'subject', 'sourcePageCount', 'totalBlanks', 'bestScore', 'attemptCount', 'items', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['id', 'ownerId', 'title', 'subject', 'sourcePageCount', 'totalBlanks', 'bestScore', 'attemptCount', 'shareId', 'communityPostId', 'items', 'createdAt', 'updatedAt'])
+        && isValidBlankTest(incoming(), testId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedInVerified()
+        && isValidId(testId)
+        && isValidBlankTest(incoming(), testId)
+        && existing().ownerId == request.auth.uid
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'subject', 'totalBlanks', 'items', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['bestScore', 'attemptCount', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['shareId', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['communityPostId', 'updatedAt'])
+        );
+      allow delete: if isValidId(testId) && isSignedInVerified() && existing().ownerId == request.auth.uid;
+    }
+
+    match /wrongNotes/{noteId} {
+      allow get: if isValidId(noteId) && isSignedIn() && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow create: if isSignedInVerified()
+        && isValidId(noteId)
+        && incoming().keys().hasAll(['id', 'ownerId', 'testId', 'testTitle', 'subject', 'contextText', 'correctAnswer', 'lastUserAnswer', 'explanation', 'wrongCount', 'correctStreak', 'status', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['id', 'ownerId', 'testId', 'testTitle', 'subject', 'contextText', 'correctAnswer', 'lastUserAnswer', 'explanation', 'wrongCount', 'correctStreak', 'status', 'createdAt', 'updatedAt'])
+        && isValidWrongNote(incoming(), noteId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedInVerified()
+        && isValidId(noteId)
+        && isValidWrongNote(incoming(), noteId)
+        && existing().ownerId == request.auth.uid
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().testId == existing().testId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['lastUserAnswer', 'wrongCount', 'correctStreak', 'status', 'updatedAt']);
+      allow delete: if isValidId(noteId) && isSignedInVerified() && existing().ownerId == request.auth.uid;
+    }
+
+    match /studyLogs/{logId} {
+      allow get: if isValidId(logId) && isSignedIn() && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow create: if isSignedInVerified()
+        && isValidId(logId)
+        && incoming().keys().hasAll(['id', 'ownerId', 'dateKey', 'testId', 'testTitle', 'subject', 'mode', 'durationSeconds', 'totalBlanks', 'correctCount', 'accuracy', 'createdAt'])
+        && incoming().keys().hasOnly(['id', 'ownerId', 'dateKey', 'testId', 'testTitle', 'subject', 'mode', 'durationSeconds', 'totalBlanks', 'correctCount', 'accuracy', 'createdAt'])
+        && isValidStudyLog(incoming(), logId)
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(logId) && isSignedInVerified() && existing().ownerId == request.auth.uid;
+    }
+
+    match /sharedTests/{shareId} {
+      allow get: if isValidId(shareId);
+      allow list: if false;
+      allow create: if isSignedInVerified()
+        && isValidId(shareId)
+        && incoming().keys().hasAll(['id', 'ownerId', 'sourceTestId', 'authorName', 'title', 'subject', 'totalBlanks', 'items', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['id', 'ownerId', 'sourceTestId', 'authorName', 'title', 'subject', 'totalBlanks', 'items', 'createdAt', 'updatedAt'])
+        && isValidSharedTest(incoming(), shareId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/tests/$(incoming().sourceTestId))
+        && get(/databases/$(database)/documents/tests/$(incoming().sourceTestId)).data.ownerId == request.auth.uid;
+      allow update: if isSignedInVerified()
+        && isValidId(shareId)
+        && isValidSharedTest(incoming(), shareId)
+        && existing().ownerId == request.auth.uid
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().sourceTestId == existing().sourceTestId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'subject', 'totalBlanks', 'items', 'authorName', 'updatedAt']);
+      allow delete: if isValidId(shareId) && isSignedInVerified() && existing().ownerId == request.auth.uid;
+    }
+
+    match /communityPosts/{postId} {
+      allow get: if isValidId(postId) && isSignedIn() && (existing().visibility == 'public' || isAdmin());
+      allow list: if isSignedIn() && (resource.data.visibility == 'public' || isAdminEmail());
+      allow create: if isSignedInVerified()
+        && isValidId(postId)
+        && incoming().keys().hasAll(['id', 'ownerId', 'sourceTestId', 'authorName', 'title', 'subject', 'description', 'quizStyle', 'totalBlanks', 'itemCount', 'visibility', 'items', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['id', 'ownerId', 'sourceTestId', 'authorName', 'title', 'subject', 'description', 'quizStyle', 'totalBlanks', 'itemCount', 'visibility', 'items', 'createdAt', 'updatedAt'])
+        && isValidCommunityPost(incoming(), postId)
+        && incoming().ownerId == request.auth.uid
+        && incoming().visibility == 'public'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (isAdmin() || !isCommunityMaintenanceActive())
+        && exists(/databases/$(database)/documents/tests/$(incoming().sourceTestId))
+        && get(/databases/$(database)/documents/tests/$(incoming().sourceTestId)).data.ownerId == request.auth.uid;
+      allow update: if isSignedInVerified()
+        && isValidId(postId)
+        && isValidCommunityPost(incoming(), postId)
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().sourceTestId == existing().sourceTestId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'subject', 'description', 'visibility', 'totalBlanks', 'itemCount', 'items', 'updatedAt']))
+          || (existing().ownerId == request.auth.uid && !isCommunityMaintenanceActive() && incoming().visibility == existing().visibility && incoming().diff(existing()).affectedKeys().hasOnly(['authorName', 'title', 'subject', 'description', 'quizStyle', 'totalBlanks', 'itemCount', 'items', 'updatedAt']))
+        );
+      allow delete: if isValidId(postId) && isSignedInVerified() && (existing().ownerId == request.auth.uid || isAdmin());
+    }
+
+    match /aiInsights/{insightId} {
+      allow get: if isValidId(insightId) && isSignedIn() && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow create: if isSignedInVerified()
+        && isValidId(insightId)
+        && incoming().keys().hasAll(['id', 'ownerId', 'dateKey', 'summaryFeedback', 'strengths', 'focusAreas', 'recommendedMinutes', 'recommendedBlanks', 'routineTip', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['id', 'ownerId', 'dateKey', 'summaryFeedback', 'strengths', 'focusAreas', 'recommendedMinutes', 'recommendedBlanks', 'routineTip', 'createdAt', 'updatedAt'])
+        && isValidAiInsight(incoming(), insightId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedInVerified()
+        && isValidId(insightId)
+        && isValidAiInsight(incoming(), insightId)
+        && existing().ownerId == request.auth.uid
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['dateKey', 'summaryFeedback', 'strengths', 'focusAreas', 'recommendedMinutes', 'recommendedBlanks', 'routineTip', 'updatedAt']);
+      allow delete: if isValidId(insightId) && isSignedInVerified() && existing().ownerId == request.auth.uid;
+    }
+
+    match /systemSettings/{settingId} {
+      allow get: if isValidId(settingId) && isSignedIn() && settingId == 'maintenance';
+      allow list: if false;
+      allow create: if isAdmin()
+        && isValidId(settingId)
+        && settingId == 'maintenance'
+        && incoming().keys().hasAll(['id', 'globalMaintenance', 'maintenanceMessage', 'disableAiQuiz', 'disableLocalCreate', 'disableCommunity', 'disableStudy', 'updatedBy', 'updatedAt'])
+        && incoming().keys().hasOnly(['id', 'globalMaintenance', 'maintenanceMessage', 'disableAiQuiz', 'disableLocalCreate', 'disableCommunity', 'disableStudy', 'updatedBy', 'updatedAt'])
+        && isValidSystemMaintenance(incoming(), settingId)
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin()
+        && isValidId(settingId)
+        && settingId == 'maintenance'
+        && isValidSystemMaintenance(incoming(), settingId)
+        && incoming().id == existing().id
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['globalMaintenance', 'maintenanceMessage', 'disableAiQuiz', 'disableLocalCreate', 'disableCommunity', 'disableStudy', 'updatedBy', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    match /admins/{adminId} {
+      allow get: if isValidId(adminId) && isSignedIn() && (isOwner(adminId) || isAdmin());
+      allow list: if isAdminEmail();
+      allow create: if isAdminEmail()
+        && isValidId(adminId)
+        && incoming().keys().hasAll(['id', 'email', 'grantedBy', 'createdAt'])
+        && incoming().keys().hasOnly(['id', 'email', 'grantedBy', 'createdAt'])
+        && isValidAdminRole(incoming(), adminId)
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isAdminEmail() && isValidId(adminId);
+    }
+  }
+}

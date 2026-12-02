@@ -1,0 +1,225 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "User study preferences and routine streak settings (non-PII).",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "dailyGoalMinutes": { "type": "integer" },
+        "dailyGoalBlanks": { "type": "integer" },
+        "streakDays": { "type": "integer" },
+        "lastStudyDate": { "type": "string", "maxLength": 20 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "displayName", "dailyGoalMinutes", "dailyGoalBlanks", "streakDays", "createdAt", "updatedAt"]
+    },
+    "UserPrivateInfo": {
+      "title": "UserPrivateInfo",
+      "description": "Isolated PII record for authenticated user.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "minLength": 3, "maxLength": 200 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "email", "createdAt", "updatedAt"]
+    },
+    "BlankTest": {
+      "title": "BlankTest",
+      "description": "AI-generated fill-in-the-blank or real exam-style study test saved by a user.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "subject": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "sourcePageCount": { "type": "integer" },
+        "totalBlanks": { "type": "integer" },
+        "bestScore": { "type": "integer" },
+        "attemptCount": { "type": "integer" },
+        "shareId": { "type": "string", "maxLength": 128 },
+        "communityPostId": { "type": "string", "maxLength": 128 },
+        "items": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "title", "subject", "sourcePageCount", "totalBlanks", "bestScore", "attemptCount", "items", "createdAt", "updatedAt"]
+    },
+    "WrongNote": {
+      "title": "WrongNote",
+      "description": "Automatically recorded wrong-answer review entry for spaced repetition.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "testId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "testTitle": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "subject": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "contextText": { "type": "string", "minLength": 1, "maxLength": 1500 },
+        "correctAnswer": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "lastUserAnswer": { "type": "string", "maxLength": 200 },
+        "explanation": { "type": "string", "maxLength": 600 },
+        "wrongCount": { "type": "integer" },
+        "correctStreak": { "type": "integer" },
+        "status": { "type": "string", "enum": ["active", "mastered"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "testId", "testTitle", "subject", "contextText", "correctAnswer", "lastUserAnswer", "explanation", "wrongCount", "correctStreak", "status", "createdAt", "updatedAt"]
+    },
+    "StudyLog": {
+      "title": "StudyLog",
+      "description": "Logged study session with duration and score for progress analytics.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "dateKey": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "testId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "testTitle": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "subject": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "mode": { "type": "string", "enum": ["memorize", "test", "wrong_review"] },
+        "durationSeconds": { "type": "integer" },
+        "totalBlanks": { "type": "integer" },
+        "correctCount": { "type": "integer" },
+        "accuracy": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "dateKey", "testId", "testTitle", "subject", "mode", "durationSeconds", "totalBlanks", "correctCount", "accuracy", "createdAt"]
+    },
+    "SharedTest": {
+      "title": "SharedTest",
+      "description": "Publicly accessible test snapshot by unguessable shareId for friend sharing (supports blank and exam items).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "sourceTestId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "subject": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "totalBlanks": { "type": "integer" },
+        "items": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "sourceTestId", "authorName", "title", "subject", "totalBlanks", "items", "createdAt", "updatedAt"]
+    },
+    "AiInsight": {
+      "title": "AiInsight",
+      "description": "Personalized AI coaching feedback and daily goal recommendations.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "dateKey": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "summaryFeedback": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "strengths": { "type": "array" },
+        "focusAreas": { "type": "array" },
+        "recommendedMinutes": { "type": "integer" },
+        "recommendedBlanks": { "type": "integer" },
+        "routineTip": { "type": "string", "minLength": 1, "maxLength": 600 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "dateKey", "summaryFeedback", "strengths", "focusAreas", "recommendedMinutes", "recommendedBlanks", "routineTip", "createdAt", "updatedAt"]
+    },
+    "CommunityPost": {
+      "title": "CommunityPost",
+      "description": "In-site community published test visible to signed-in members for studying, solving, and copying.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "sourceTestId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "subject": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "description": { "type": "string", "maxLength": 300 },
+        "quizStyle": { "type": "string", "enum": ["blank", "exam"] },
+        "totalBlanks": { "type": "integer" },
+        "itemCount": { "type": "integer" },
+        "visibility": { "type": "string", "enum": ["public", "hidden"] },
+        "items": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "sourceTestId", "authorName", "title", "subject", "description", "quizStyle", "totalBlanks", "itemCount", "visibility", "items", "createdAt", "updatedAt"]
+    },
+    "SystemMaintenanceConfig": {
+      "title": "SystemMaintenanceConfig",
+      "description": "Global and per-feature maintenance flags controlled by administrators.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "enum": ["maintenance"] },
+        "globalMaintenance": { "type": "boolean" },
+        "maintenanceMessage": { "type": "string", "maxLength": 300 },
+        "disableAiQuiz": { "type": "boolean" },
+        "disableLocalCreate": { "type": "boolean" },
+        "disableCommunity": { "type": "boolean" },
+        "disableStudy": { "type": "boolean" },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "globalMaintenance", "maintenanceMessage", "disableAiQuiz", "disableLocalCreate", "disableCommunity", "disableStudy", "updatedBy", "updatedAt"]
+    },
+    "AdminRole": {
+      "title": "AdminRole",
+      "description": "Explicitly authorized administrator record bound to a Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "minLength": 3, "maxLength": 200 },
+        "grantedBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "email", "grantedBy", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/profile/{docId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "User non-PII preferences and study streak settings."
+    },
+    "/users/{userId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/UserPrivateInfo" },
+      "description": "Isolated PII storage accessible strictly by the document owner."
+    },
+    "/tests/{testId}": {
+      "schema": { "$ref": "#/entities/BlankTest" },
+      "description": "Saved fill-in-the-blank tests owned by users and synced across devices."
+    },
+    "/wrongNotes/{noteId}": {
+      "schema": { "$ref": "#/entities/WrongNote" },
+      "description": "Automated wrong-answer notebook items synced across mobile and web."
+    },
+    "/studyLogs/{logId}": {
+      "schema": { "$ref": "#/entities/StudyLog" },
+      "description": "Study session time and accuracy logs for progress analytics."
+    },
+    "/sharedTests/{shareId}": {
+      "schema": { "$ref": "#/entities/SharedTest" },
+      "description": "Legacy direct-link shareable test snapshots."
+    },
+    "/communityPosts/{postId}": {
+      "schema": { "$ref": "#/entities/CommunityPost" },
+      "description": "In-site community feed posts of user-published tests."
+    },
+    "/aiInsights/{insightId}": {
+      "schema": { "$ref": "#/entities/AiInsight" },
+      "description": "Personalized AI study feedback and daily target recommendations."
+    },
+    "/systemSettings/{settingId}": {
+      "schema": { "$ref": "#/entities/SystemMaintenanceConfig" },
+      "description": "Site-wide and feature-level maintenance mode flags."
+    },
+    "/admins/{adminId}": {
+      "schema": { "$ref": "#/entities/AdminRole" },
+      "description": "Authorized administrator accounts for community moderation and maintenance."
+    }
+  }
+}

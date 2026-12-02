@@ -1,0 +1,8 @@
+{
+  "name": "블랭크노트 (BlankNote)",
+  "description": "학습지·교과서 사진으로 AI 빈칸 테스트를 만들고 암기·시험·자동 오답노트·루틴 분석과 모바일-웹 실시간 동기화를 제공하는 스마트 학습 플랫폼",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

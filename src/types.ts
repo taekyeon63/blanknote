@@ -1,0 +1,163 @@
+export interface BlankEntry {
+  index: number;
+  answer: string;
+  hint: string;
+  options: string[];
+  explanation: string;
+}
+
+export type ItemQuestionType = 'blank' | 'multiple_choice' | 'short_answer' | 'ox';
+
+export type QuizStyle = 'blank' | 'exam';
+
+export type ExamFormatPreset = 'mixed' | 'multiple_choice' | 'short_answer' | 'ox';
+
+export interface BlankItem {
+  id: string;
+  questionType?: ItemQuestionType;
+  passage?: string;
+  textWithBlanks: string;
+  blanks: BlankEntry[];
+}
+
+export interface BlankTest {
+  id: string;
+  ownerId: string;
+  title: string;
+  subject: string;
+  sourcePageCount: number;
+  totalBlanks: number;
+  bestScore: number;
+  attemptCount: number;
+  shareId?: string;
+  communityPostId?: string;
+  items: BlankItem[];
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface WrongNote {
+  id: string;
+  ownerId: string;
+  testId: string;
+  testTitle: string;
+  subject: string;
+  contextText: string;
+  correctAnswer: string;
+  lastUserAnswer: string;
+  explanation: string;
+  wrongCount: number;
+  correctStreak: number;
+  status: 'active' | 'mastered';
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface StudyLog {
+  id: string;
+  ownerId: string;
+  dateKey: string;
+  testId: string;
+  testTitle: string;
+  subject: string;
+  mode: 'memorize' | 'test' | 'wrong_review';
+  durationSeconds: number;
+  totalBlanks: number;
+  correctCount: number;
+  accuracy: number;
+  createdAt?: unknown;
+}
+
+export interface SharedTest {
+  id: string;
+  ownerId: string;
+  sourceTestId: string;
+  authorName: string;
+  title: string;
+  subject: string;
+  totalBlanks: number;
+  items: BlankItem[];
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface CommunityPost {
+  id: string;
+  ownerId: string;
+  sourceTestId: string;
+  authorName: string;
+  title: string;
+  subject: string;
+  description: string;
+  quizStyle: QuizStyle;
+  totalBlanks: number;
+  itemCount: number;
+  visibility: 'public' | 'hidden';
+  items: BlankItem[];
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface SystemMaintenanceConfig {
+  id: 'maintenance';
+  globalMaintenance: boolean;
+  maintenanceMessage: string;
+  disableAiQuiz: boolean;
+  disableLocalCreate: boolean;
+  disableCommunity: boolean;
+  disableStudy: boolean;
+  updatedBy?: string;
+  updatedAt?: unknown;
+}
+
+export interface AdminRole {
+  id: string;
+  email: string;
+  grantedBy: string;
+  createdAt?: unknown;
+}
+
+export interface AiInsight {
+  id: string;
+  ownerId: string;
+  dateKey: string;
+  summaryFeedback: string;
+  strengths: string[];
+  focusAreas: string[];
+  recommendedMinutes: number;
+  recommendedBlanks: number;
+  routineTip: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface UserProfile {
+  ownerId: string;
+  displayName: string;
+  dailyGoalMinutes: number;
+  dailyGoalBlanks: number;
+  streakDays: number;
+  lastStudyDate?: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface SyncMetadataState {
+  isSynced: boolean;
+  hasPendingWrites: boolean;
+  fromCache: boolean;
+  lastSyncedAt: number | null;
+}
+
+export type AppView =
+  | 'dashboard'
+  | 'create'
+  | 'library'
+  | 'wrong-notes'
+  | 'community'
+  | 'sync'
+  | 'study'
+  | 'admin';
+
+export type QuizDifficulty = 'easy' | 'medium' | 'hard' | 'extreme';
+
