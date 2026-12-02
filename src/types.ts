@@ -98,6 +98,36 @@ export interface CommunityPost {
   updatedAt?: unknown;
 }
 
+export type QnaCategory = 'study' | 'question' | 'suggestion' | 'bug';
+
+export type QnaQuestionStatus = 'open' | 'resolved';
+
+export interface QnaQuestion {
+  id: string;
+  ownerId: string;
+  authorName: string;
+  category: QnaCategory;
+  subject: string;
+  title: string;
+  body: string;
+  status: QnaQuestionStatus;
+  visibility: 'public' | 'hidden';
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface QnaAnswer {
+  id: string;
+  questionId: string;
+  ownerId: string;
+  authorName: string;
+  isAdminReply: boolean;
+  body: string;
+  visibility: 'public' | 'hidden';
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
 export interface SystemMaintenanceConfig {
   id: 'maintenance';
   globalMaintenance: boolean;

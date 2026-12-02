@@ -315,6 +315,51 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    function isValidQnaQuestion(data, questionId) {
+      return data.id is string
+        && data.id == questionId
+        && isValidId(data.id)
+        && data.ownerId is string
+        && isValidId(data.ownerId)
+        && data.authorName is string
+        && data.authorName.size() >= 1
+        && data.authorName.size() <= 100
+        && data.category in ['study', 'question', 'suggestion', 'bug']
+        && data.subject is string
+        && data.subject.size() >= 1
+        && data.subject.size() <= 60
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 120
+        && data.body is string
+        && data.body.size() >= 1
+        && data.body.size() <= 3000
+        && data.status in ['open', 'resolved']
+        && data.visibility in ['public', 'hidden']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidQnaAnswer(data, answerId) {
+      return data.id is string
+        && data.id == answerId
+        && isValidId(data.id)
+        && data.questionId is string
+        && isValidId(data.questionId)
+        && data.ownerId is string
+        && isValidId(data.ownerId)
+        && data.authorName is string
+        && data.authorName.size() >= 1
+        && data.authorName.size() <= 100
+        && data.isAdminReply is bool
+        && data.body is string
+        && data.body.size() >= 1
+        && data.body.size() <= 3000
+        && data.visibility in ['public', 'hidden']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // --- Collection Rules ---
 
     match /users/{userId}/profile/{docId} {
@@ -481,6 +526,86 @@ service cloud.firestore {
           || (existing().ownerId == request.auth.uid && !isCommunityMaintenanceActive() && incoming().visibility == existing().visibility && incoming().diff(existing()).affectedKeys().hasOnly(['authorName', 'title', 'subject', 'description', 'quizStyle', 'totalBlanks', 'itemCount', 'items', 'updatedAt']))
         );
       allow delete: if isValidId(postId) && isSignedInVerified() && (existing().ownerId == request.auth.uid || isAdmin());
+    }
+
+    match /qnaQuestions/{questionId} {
+      allow get: if isValidId(questionId)
+        && isSignedIn()
+        && (existing().visibility == 'public' || existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn()
+        && (resource.data.visibility == 'public' || resource.data.ownerId == request.auth.uid || isAdminEmail());
+      allow create: if isSignedInVerified()
+        && isValidId(questionId)
+        && incoming().keys().hasAll(['id', 'ownerId', 'authorName', 'category', 'subject', 'title', 'body', 'status', 'visibility', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['id', 'ownerId', 'authorName', 'category', 'subject', 'title', 'body', 'status', 'visibility', 'createdAt', 'updatedAt'])
+        && isValidQnaQuestion(incoming(), questionId)
+        && incoming().ownerId == request.auth.uid
+        && incoming().status == 'open'
+        && incoming().visibility == 'public'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (isAdmin() || !isCommunityMaintenanceActive());
+      allow update: if isSignedInVerified()
+        && isValidId(questionId)
+        && isValidQnaQuestion(incoming(), questionId)
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'body', 'category', 'subject', 'status', 'visibility', 'updatedAt']))
+          || (
+            existing().ownerId == request.auth.uid
+            && existing().status == 'open'
+            && !isCommunityMaintenanceActive()
+            && incoming().visibility == existing().visibility
+            && incoming().diff(existing()).affectedKeys().hasOnly(['authorName', 'category', 'subject', 'title', 'body', 'status', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(questionId) && isSignedInVerified() && (existing().ownerId == request.auth.uid || isAdmin());
+    }
+
+    match /qnaAnswers/{answerId} {
+      allow get: if isValidId(answerId)
+        && isSignedIn()
+        && (existing().visibility == 'public' || existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn()
+        && (resource.data.visibility == 'public' || resource.data.ownerId == request.auth.uid || isAdminEmail());
+      allow create: if isSignedInVerified()
+        && isValidId(answerId)
+        && incoming().keys().hasAll(['id', 'questionId', 'ownerId', 'authorName', 'isAdminReply', 'body', 'visibility', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['id', 'questionId', 'ownerId', 'authorName', 'isAdminReply', 'body', 'visibility', 'createdAt', 'updatedAt'])
+        && isValidQnaAnswer(incoming(), answerId)
+        && incoming().ownerId == request.auth.uid
+        && incoming().visibility == 'public'
+        && (!incoming().isAdminReply || isAdmin())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (isAdmin() || !isCommunityMaintenanceActive())
+        && exists(/databases/$(database)/documents/qnaQuestions/$(incoming().questionId))
+        && (
+          get(/databases/$(database)/documents/qnaQuestions/$(incoming().questionId)).data.visibility == 'public'
+          || isAdmin()
+        );
+      allow update: if isSignedInVerified()
+        && isValidId(answerId)
+        && isValidQnaAnswer(incoming(), answerId)
+        && incoming().id == existing().id
+        && incoming().questionId == existing().questionId
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['body', 'isAdminReply', 'visibility', 'updatedAt']))
+          || (
+            existing().ownerId == request.auth.uid
+            && !isCommunityMaintenanceActive()
+            && incoming().visibility == existing().visibility
+            && incoming().isAdminReply == existing().isAdminReply
+            && incoming().diff(existing()).affectedKeys().hasOnly(['authorName', 'body', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(answerId) && isSignedInVerified() && (existing().ownerId == request.auth.uid || isAdmin());
     }
 
     match /aiInsights/{insightId} {

@@ -1,9 +1,14 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
 import {
   User,
+  createUserWithEmailAndPassword,
   onAuthStateChanged,
+  sendEmailVerification,
+  sendPasswordResetEmail,
+  signInWithEmailAndPassword,
   signInWithPopup,
   signOut,
+  updateProfile,
 } from 'firebase/auth';
 import {
   doc,
@@ -26,11 +31,22 @@ import { getLocalDateKey } from '../utils/koreanNormalize';
 interface AuthContextValue {
   user: User | null;
   authReady: boolean;
+  emailVerified: boolean;
   profile: UserProfile | null;
   isAdmin: boolean;
   isPrimaryAdmin: boolean;
   authError: string | null;
   signingIn: boolean;
+  clearAuthError: () => void;
+  signInWithEmail: (email: string, password: string) => Promise<void>;
+  signUpWithEmail: (params: {
+    email: string;
+    password: string;
+    displayName: string;
+  }) => Promise<void>;
+  sendPasswordReset: (email: string) => Promise<void>;
+  resendVerificationEmail: () => Promise<void>;
+  refreshVerificationStatus: () => Promise<boolean>;
   signInWithGoogle: () => Promise<void>;
   signOutUser: () => Promise<void>;
   updateDailyGoals: (minutes: number, blanks: number) => Promise<void>;
@@ -39,39 +55,96 @@ interface AuthContextValue {
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
+function formatFirebaseAuthError(error: unknown): string {
+  const code =
+    typeof error === 'object' && error !== null && 'code' in error
+      ? String((error as { code?: unknown }).code || '')
+      : '';
+  const msg = error instanceof Error ? error.message : String(error || '');
+
+  if (code === 'auth/operation-not-allowed' || msg.includes('operation-not-allowed')) {
+    return '현재 프로젝트의 Firebase 인증 설정에서 이메일/비밀번호 로그인이 아직 켜져 있지 않습니다. Firebase Console → Authentication → Sign-in method에서 "이메일/비밀번호" 제공업체를 먼저 활성화해 주세요.';
+  }
+  if (code === 'auth/email-already-in-use' || msg.includes('email-already-in-use')) {
+    return '이미 가입된 이메일 주소입니다. 로그인 탭에서 비밀번호로 로그인하거나 비밀번호 재설정을 이용해 주세요.';
+  }
+  if (code === 'auth/invalid-email' || msg.includes('invalid-email')) {
+    return '올바른 이메일 주소 형식으로 입력해 주세요.';
+  }
+  if (code === 'auth/weak-password' || msg.includes('weak-password')) {
+    return '비밀번호는 영문·숫자·기호를 포함해 6자 이상으로 입력해 주세요.';
+  }
+  if (
+    code === 'auth/invalid-credential' ||
+    code === 'auth/wrong-password' ||
+    code === 'auth/user-not-found' ||
+    msg.includes('invalid-credential')
+  ) {
+    return '이메일 또는 비밀번호가 올바르지 않습니다.';
+  }
+  if (code === 'auth/too-many-requests' || msg.includes('too-many-requests')) {
+    return '짧은 시간에 요청이 너무 많이 시도되었습니다. 잠시 후 다시 시도해 주세요.';
+  }
+  if (code === 'auth/user-disabled') {
+    return '사용이 중지된 계정입니다. 관리자에게 문의해 주세요.';
+  }
+  if (code === 'auth/network-request-failed') {
+    return '네트워크 연결 상태를 확인한 뒤 다시 시도해 주세요.';
+  }
+  return msg || '인증 처리 중 오류가 발생했습니다.';
+}
+
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
+  const [verificationTick, setVerificationTick] = useState(0);
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [hasAdminDoc, setHasAdminDoc] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
   const [signingIn, setSigningIn] = useState(false);
 
-  const isPrimaryAdmin = Boolean(
-    user?.emailVerified && user?.email === '2004ttgg@gmail.com'
-  );
-  const isAdmin = isPrimaryAdmin || Boolean(user?.emailVerified && hasAdminDoc);
+  const emailVerified = Boolean(user?.emailVerified);
+  const isPrimaryAdmin = Boolean(emailVerified && user?.email === '2004ttgg@gmail.com');
+  const isAdmin = isPrimaryAdmin || Boolean(emailVerified && hasAdminDoc);
 
   useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, async (nextUser) => {
+    const unsubscribe = onAuthStateChanged(auth, (nextUser) => {
       setUser(nextUser);
       setAuthReady(true);
       if (!nextUser) {
         setProfile(null);
         setHasAdminDoc(false);
-        return;
       }
+    });
 
-      const profilePath = `users/${nextUser.uid}/profile/public`;
-      const privatePath = `users/${nextUser.uid}/private/info`;
+    return () => unsubscribe();
+  }, []);
 
+  useEffect(() => {
+    if (!authReady || !user || !user.emailVerified) {
+      setProfile(null);
+      setHasAdminDoc(false);
+      return;
+    }
+
+    let cancelled = false;
+    const profilePath = `users/${user.uid}/profile/public`;
+    const privatePath = `users/${user.uid}/private/info`;
+
+    const initUserDocs = async () => {
       try {
-        const profileRef = doc(db, 'users', nextUser.uid, 'profile', 'public');
+        const profileRef = doc(db, 'users', user.uid, 'profile', 'public');
         const profileSnap = await getDoc(profileRef);
         if (!profileSnap.exists()) {
-          const safeName = (nextUser.displayName || nextUser.email?.split('@')[0] || '학습자').slice(0, 100);
+          const safeName = (
+            user.displayName ||
+            user.email?.split('@')[0] ||
+            '학습자'
+          )
+            .trim()
+            .slice(0, 100) || '학습자';
           await setDoc(profileRef, {
-            ownerId: nextUser.uid,
+            ownerId: user.uid,
             displayName: safeName,
             dailyGoalMinutes: 30,
             dailyGoalBlanks: 25,
@@ -81,38 +154,37 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           });
         }
 
-        const privateRef = doc(db, 'users', nextUser.uid, 'private', 'info');
+        const privateRef = doc(db, 'users', user.uid, 'private', 'info');
         const privateSnap = await getDoc(privateRef);
-        if (!privateSnap.exists() && nextUser.email) {
+        if (!privateSnap.exists() && user.email) {
           await setDoc(privateRef, {
-            ownerId: nextUser.uid,
-            email: nextUser.email.slice(0, 200),
+            ownerId: user.uid,
+            email: user.email.slice(0, 200),
             createdAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
           });
         }
       } catch (error) {
-        if (error instanceof Error && error.message.includes('permission')) {
+        if (!cancelled && error instanceof Error && error.message.includes('permission')) {
           handleFirestoreError(error, OperationType.WRITE, `${profilePath} | ${privatePath}`);
         }
       }
 
       try {
-        const adminSnap = await getDoc(doc(db, 'admins', nextUser.uid));
-        setHasAdminDoc(adminSnap.exists());
+        const adminSnap = await getDoc(doc(db, 'admins', user.uid));
+        if (!cancelled) {
+          setHasAdminDoc(adminSnap.exists());
+        }
       } catch {
-        setHasAdminDoc(false);
+        if (!cancelled) {
+          setHasAdminDoc(false);
+        }
       }
-    });
+    };
 
-    return () => unsubscribe();
-  }, []);
+    void initUserDocs();
 
-  useEffect(() => {
-    if (!authReady || !user) return;
-    const profilePath = `users/${user.uid}/profile/public`;
     const profileRef = doc(db, 'users', user.uid, 'profile', 'public');
-
     const unsub = onSnapshot(
       profileRef,
       (snap) => {
@@ -125,8 +197,100 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
     );
 
-    return () => unsub();
-  }, [authReady, user]);
+    return () => {
+      cancelled = true;
+      unsub();
+    };
+  }, [authReady, user, verificationTick]);
+
+  const clearAuthError = () => setAuthError(null);
+
+  const signInWithEmail = async (email: string, password: string) => {
+    setAuthError(null);
+    setSigningIn(true);
+    try {
+      const cleanEmail = email.trim();
+      if (!cleanEmail || !password) {
+        throw new Error('이메일과 비밀번호를 모두 입력해 주세요.');
+      }
+      await signInWithEmailAndPassword(auth, cleanEmail, password);
+    } catch (error: unknown) {
+      const formatted = formatFirebaseAuthError(error);
+      setAuthError(formatted);
+      throw new Error(formatted);
+    } finally {
+      setSigningIn(false);
+    }
+  };
+
+  const signUpWithEmail = async (params: {
+    email: string;
+    password: string;
+    displayName: string;
+  }) => {
+    setAuthError(null);
+    setSigningIn(true);
+    try {
+      const cleanEmail = params.email.trim();
+      const cleanName = params.displayName.trim().slice(0, 100);
+      if (!cleanEmail || !params.password || !cleanName) {
+        throw new Error('닉네임, 이메일, 비밀번호를 모두 입력해 주세요.');
+      }
+      if (params.password.length < 6) {
+        throw new Error('비밀번호는 6자 이상으로 설정해 주세요.');
+      }
+
+      const cred = await createUserWithEmailAndPassword(auth, cleanEmail, params.password);
+      await updateProfile(cred.user, { displayName: cleanName });
+      await sendEmailVerification(cred.user).catch(() => undefined);
+      setUser(auth.currentUser);
+      setVerificationTick((t) => t + 1);
+    } catch (error: unknown) {
+      const formatted = formatFirebaseAuthError(error);
+      setAuthError(formatted);
+      throw new Error(formatted);
+    } finally {
+      setSigningIn(false);
+    }
+  };
+
+  const sendPasswordReset = async (email: string) => {
+    setAuthError(null);
+    setSigningIn(true);
+    try {
+      const cleanEmail = email.trim();
+      if (!cleanEmail) {
+        throw new Error('비밀번호를 재설정할 이메일 주소를 입력해 주세요.');
+      }
+      await sendPasswordResetEmail(auth, cleanEmail);
+    } catch (error: unknown) {
+      const formatted = formatFirebaseAuthError(error);
+      setAuthError(formatted);
+      throw new Error(formatted);
+    } finally {
+      setSigningIn(false);
+    }
+  };
+
+  const resendVerificationEmail = async () => {
+    if (!auth.currentUser) throw new Error('로그인이 필요합니다.');
+    try {
+      await sendEmailVerification(auth.currentUser);
+    } catch (error: unknown) {
+      throw new Error(formatFirebaseAuthError(error));
+    }
+  };
+
+  const refreshVerificationStatus = async (): Promise<boolean> => {
+    const current = auth.currentUser;
+    if (!current) return false;
+    await current.reload();
+    await current.getIdToken(true);
+    const updated = auth.currentUser;
+    setUser(updated);
+    setVerificationTick((t) => t + 1);
+    return Boolean(updated?.emailVerified);
+  };
 
   const signInWithGoogle = async () => {
     setAuthError(null);
@@ -134,9 +298,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     try {
       await signInWithPopup(auth, googleProvider);
     } catch (error: unknown) {
-      const msg = error instanceof Error ? error.message : '로그인 중 오류가 발생했습니다.';
-      if (!msg.includes('popup-closed-by-user')) {
-        setAuthError(msg);
+      const code =
+        typeof error === 'object' && error !== null && 'code' in error
+          ? String((error as { code?: unknown }).code || '')
+          : '';
+      const msg = error instanceof Error ? error.message : '';
+      if (code !== 'auth/popup-closed-by-user' && !msg.includes('popup-closed-by-user')) {
+        setAuthError(formatFirebaseAuthError(error));
       }
     } finally {
       setSigningIn(false);
@@ -144,11 +312,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const signOutUser = async () => {
+    setAuthError(null);
     await signOut(auth);
   };
 
   const updateDailyGoals = async (minutes: number, blanks: number) => {
-    if (!user) return;
+    if (!user || !user.emailVerified) return;
     const safeMinutes = Math.min(600, Math.max(5, Math.round(minutes)));
     const safeBlanks = Math.min(500, Math.max(1, Math.round(blanks)));
     const path = `users/${user.uid}/profile/public`;
@@ -164,7 +333,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const recordStudyStreak = async () => {
-    if (!user || !profile) return;
+    if (!user || !user.emailVerified || !profile) return;
     const today = getLocalDateKey();
     if (profile.lastStudyDate === today) return;
 
@@ -173,7 +342,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const yesterday = getLocalDateKey(yesterdayDate);
 
     const nextStreak =
-      profile.lastStudyDate === yesterday ? profile.streakDays + 1 : Math.max(1, profile.streakDays === 0 ? 1 : 1);
+      profile.lastStudyDate === yesterday ? profile.streakDays + 1 : 1;
 
     const path = `users/${user.uid}/profile/public`;
     try {
@@ -192,11 +361,18 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       value={{
         user,
         authReady,
+        emailVerified,
         profile,
         isAdmin,
         isPrimaryAdmin,
         authError,
         signingIn,
+        clearAuthError,
+        signInWithEmail,
+        signUpWithEmail,
+        sendPasswordReset,
+        resendVerificationEmail,
+        refreshVerificationStatus,
         signInWithGoogle,
         signOutUser,
         updateDailyGoals,

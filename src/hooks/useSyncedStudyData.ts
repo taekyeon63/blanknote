@@ -20,6 +20,9 @@ import type {
   BlankItem,
   BlankTest,
   CommunityPost,
+  QnaAnswer,
+  QnaCategory,
+  QnaQuestion,
   SharedTest,
   StudyLog,
   SyncMetadataState,
@@ -100,12 +103,15 @@ const DEFAULT_MAINTENANCE_CONFIG: SystemMaintenanceConfig = {
 };
 
 export function useSyncedStudyData() {
-  const { user, authReady, profile, isAdmin, isPrimaryAdmin, recordStudyStreak } = useAuth();
+  const { user, authReady, emailVerified, profile, isAdmin, isPrimaryAdmin, recordStudyStreak } =
+    useAuth();
   const [tests, setTests] = useState<BlankTest[]>([]);
   const [wrongNotes, setWrongNotes] = useState<WrongNote[]>([]);
   const [studyLogs, setStudyLogs] = useState<StudyLog[]>([]);
   const [latestInsight, setLatestInsight] = useState<AiInsight | null>(null);
   const [allCommunityPosts, setAllCommunityPosts] = useState<CommunityPost[]>([]);
+  const [allQnaQuestions, setAllQnaQuestions] = useState<QnaQuestion[]>([]);
+  const [allQnaAnswers, setAllQnaAnswers] = useState<QnaAnswer[]>([]);
   const [maintenanceConfig, setMaintenanceConfig] = useState<SystemMaintenanceConfig>(
     DEFAULT_MAINTENANCE_CONFIG
   );
@@ -120,15 +126,19 @@ export function useSyncedStudyData() {
   });
 
   const communityPosts = allCommunityPosts.filter((p) => p.visibility === 'public');
+  const qnaQuestions = allQnaQuestions.filter((q) => q.visibility === 'public');
+  const qnaAnswers = allQnaAnswers.filter((a) => a.visibility === 'public');
 
   useEffect(() => {
     if (!authReady) return;
-    if (!user) {
+    if (!user || !emailVerified) {
       setTests([]);
       setWrongNotes([]);
       setStudyLogs([]);
       setLatestInsight(null);
       setAllCommunityPosts([]);
+      setAllQnaQuestions([]);
+      setAllQnaAnswers([]);
       setMaintenanceConfig(DEFAULT_MAINTENANCE_CONFIG);
       setMaintenanceDocExists(false);
       setAdminRoles([]);
@@ -249,6 +259,40 @@ export function useSyncedStudyData() {
       }
     );
 
+    const qnaQuestionsQuery = isPrimaryAdmin
+      ? query(collection(db, 'qnaQuestions'))
+      : query(collection(db, 'qnaQuestions'), where('visibility', '==', 'public'));
+    const unsubQnaQuestions = onSnapshot(
+      qnaQuestionsQuery,
+      (snapshot) => {
+        const list = snapshot.docs.map((d) => d.data() as QnaQuestion);
+        list.sort((a, b) => getTimeMillis(b.createdAt) - getTimeMillis(a.createdAt));
+        setAllQnaQuestions(list);
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.LIST, 'qnaQuestions');
+      }
+    );
+
+    const qnaAnswersQuery = isPrimaryAdmin
+      ? query(collection(db, 'qnaAnswers'))
+      : query(collection(db, 'qnaAnswers'), where('visibility', '==', 'public'));
+    const unsubQnaAnswers = onSnapshot(
+      qnaAnswersQuery,
+      (snapshot) => {
+        const list = snapshot.docs.map((d) => d.data() as QnaAnswer);
+        list.sort((a, b) => {
+          const ta = getTimeMillis(a.createdAt) || Number.MAX_SAFE_INTEGER;
+          const tb = getTimeMillis(b.createdAt) || Number.MAX_SAFE_INTEGER;
+          return ta - tb;
+        });
+        setAllQnaAnswers(list);
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.LIST, 'qnaAnswers');
+      }
+    );
+
     let unsubAdmins: (() => void) | null = null;
     if (isPrimaryAdmin) {
       unsubAdmins = onSnapshot(
@@ -270,10 +314,12 @@ export function useSyncedStudyData() {
       unsubLogs();
       unsubInsights();
       unsubCommunity();
+      unsubQnaQuestions();
+      unsubQnaAnswers();
       unsubMaintenance();
       if (unsubAdmins) unsubAdmins();
     };
-  }, [authReady, user, isPrimaryAdmin]);
+  }, [authReady, user, emailVerified, isPrimaryAdmin]);
 
   const saveNewTest = async (params: {
     title: string;
@@ -817,6 +863,142 @@ export function useSyncedStudyData() {
     }
   };
 
+  const createQnaQuestion = async (params: {
+    category: QnaCategory;
+    subject: string;
+    title: string;
+    body: string;
+  }): Promise<string> => {
+    if (!user) throw new Error('로그인이 필요합니다.');
+    const cleanTitle = params.title.trim().slice(0, 120);
+    const cleanBody = params.body.trim().slice(0, 3000);
+    if (!cleanTitle || !cleanBody) {
+      throw new Error('질문 제목과 내용을 모두 입력해 주세요.');
+    }
+    const cleanSubject = params.subject.trim().slice(0, 60) || '일반';
+    const validCategories: QnaCategory[] = ['study', 'question', 'suggestion', 'bug'];
+    const safeCategory: QnaCategory = validCategories.includes(params.category)
+      ? params.category
+      : 'question';
+    const authorName =
+      (profile?.displayName || user.displayName || '학습자').trim().slice(0, 100) || '학습자';
+    const id = `q_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+
+    try {
+      await setDoc(doc(db, 'qnaQuestions', id), {
+        id,
+        ownerId: user.uid,
+        authorName,
+        category: safeCategory,
+        subject: cleanSubject,
+        title: cleanTitle,
+        body: cleanBody,
+        status: 'open',
+        visibility: 'public',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      return id;
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, `qnaQuestions/${id}`);
+    }
+  };
+
+  const resolveQnaQuestion = async (question: QnaQuestion) => {
+    if (!user) return;
+    try {
+      await updateDoc(doc(db, 'qnaQuestions', question.id), {
+        status: 'resolved',
+        updatedAt: serverTimestamp(),
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `qnaQuestions/${question.id}`);
+    }
+  };
+
+  const adminToggleQnaStatus = async (question: QnaQuestion) => {
+    if (!user || !isAdmin) throw new Error('관리자 권한이 필요합니다.');
+    const nextStatus = question.status === 'open' ? 'resolved' : 'open';
+    try {
+      await updateDoc(doc(db, 'qnaQuestions', question.id), {
+        status: nextStatus,
+        updatedAt: serverTimestamp(),
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `qnaQuestions/${question.id}`);
+    }
+  };
+
+  const adminToggleQnaVisibility = async (question: QnaQuestion) => {
+    if (!user || !isAdmin) throw new Error('관리자 권한이 필요합니다.');
+    const nextVisibility = question.visibility === 'public' ? 'hidden' : 'public';
+    try {
+      await updateDoc(doc(db, 'qnaQuestions', question.id), {
+        visibility: nextVisibility,
+        updatedAt: serverTimestamp(),
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `qnaQuestions/${question.id}`);
+    }
+  };
+
+  const deleteQnaQuestion = async (questionId: string) => {
+    if (!user) return;
+    try {
+      const relatedAnswers = allQnaAnswers.filter((a) => a.questionId === questionId);
+      for (const ans of relatedAnswers) {
+        if (isAdmin || ans.ownerId === user.uid) {
+          await deleteDoc(doc(db, 'qnaAnswers', ans.id)).catch(() => undefined);
+        }
+      }
+      await deleteDoc(doc(db, 'qnaQuestions', questionId));
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, `qnaQuestions/${questionId}`);
+    }
+  };
+
+  const createQnaAnswer = async (params: {
+    questionId: string;
+    body: string;
+    asAdmin?: boolean;
+  }): Promise<string> => {
+    if (!user) throw new Error('로그인이 필요합니다.');
+    const cleanBody = params.body.trim().slice(0, 3000);
+    if (!cleanBody) {
+      throw new Error('답변 내용을 입력해 주세요.');
+    }
+    const authorName =
+      (profile?.displayName || user.displayName || '학습자').trim().slice(0, 100) || '학습자';
+    const isAdminReply = Boolean(params.asAdmin && isAdmin);
+    const id = `ans_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+
+    try {
+      await setDoc(doc(db, 'qnaAnswers', id), {
+        id,
+        questionId: sanitizeId(params.questionId),
+        ownerId: user.uid,
+        authorName,
+        isAdminReply,
+        body: cleanBody,
+        visibility: 'public',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      return id;
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, `qnaAnswers/${id}`);
+    }
+  };
+
+  const deleteQnaAnswer = async (answerId: string) => {
+    if (!user) return;
+    try {
+      await deleteDoc(doc(db, 'qnaAnswers', answerId));
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, `qnaAnswers/${answerId}`);
+    }
+  };
+
   return {
     tests,
     wrongNotes,
@@ -824,6 +1006,10 @@ export function useSyncedStudyData() {
     latestInsight,
     communityPosts,
     allCommunityPosts,
+    qnaQuestions,
+    allQnaQuestions,
+    qnaAnswers,
+    allQnaAnswers,
     maintenanceConfig,
     adminRoles,
     loading,
@@ -848,5 +1034,12 @@ export function useSyncedStudyData() {
     adminDeleteCommunityPost,
     grantAdminRole,
     revokeAdminRole,
+    createQnaQuestion,
+    resolveQnaQuestion,
+    adminToggleQnaStatus,
+    adminToggleQnaVisibility,
+    deleteQnaQuestion,
+    createQnaAnswer,
+    deleteQnaAnswer,
   };
 }

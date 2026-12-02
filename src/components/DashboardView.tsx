@@ -4,6 +4,7 @@ import {
   CheckCircle2,
   Flame,
   Loader2,
+  MessageSquare,
   Plus,
   Sparkles,
   Target,
@@ -36,6 +37,7 @@ interface DashboardViewProps {
   }) => Promise<void>;
   onUpdateGoals: (minutes: number, blanks: number) => Promise<void>;
   onGoCreate: () => void;
+  onGoQna: () => void;
   onStartStudy: (test: BlankTest, mode: 'memorize' | 'test') => void;
 }
 
@@ -50,6 +52,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   onSaveInsight,
   onUpdateGoals,
   onGoCreate,
+  onGoQna,
   onStartStudy,
 }) => {
   const [chartDays, setChartDays] = useState<7 | 14>(7);
@@ -228,14 +231,25 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={onGoCreate}
-          className="inline-flex items-center justify-center gap-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white px-4 py-2.5 text-sm font-semibold transition-colors min-h-[44px] self-start sm:self-auto whitespace-nowrap"
-        >
-          <Plus className="w-4 h-4" />
-          사진으로 빈칸 만들기
-        </button>
+        <div className="flex flex-wrap items-center gap-2.5 self-start sm:self-auto">
+          <button
+            type="button"
+            onClick={onGoQna}
+            className="inline-flex items-center justify-center gap-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-100 px-4 py-2.5 text-sm font-semibold transition-colors min-h-[44px] whitespace-nowrap"
+          >
+            <MessageSquare className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+            질문 · 답변
+          </button>
+
+          <button
+            type="button"
+            onClick={onGoCreate}
+            className="inline-flex items-center justify-center gap-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white px-4 py-2.5 text-sm font-semibold transition-colors min-h-[44px] whitespace-nowrap"
+          >
+            <Plus className="w-4 h-4" />
+            사진으로 빈칸 만들기
+          </button>
+        </div>
       </div>
 
       {/* 4-Column KPI Summary Strip */}

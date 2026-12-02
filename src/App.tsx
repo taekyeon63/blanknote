@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { LogOut, ShieldCheck, Wrench } from 'lucide-react';
+import { CheckCircle2, LogOut, MailCheck, RefreshCw, ShieldCheck, Wrench } from 'lucide-react';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { useSyncedStudyData } from './hooks/useSyncedStudyData';
 import type { AppView, BlankTest, CommunityPost } from './types';
@@ -21,8 +21,18 @@ import { AdminView } from './components/AdminView';
 import { TestEditorModal } from './components/TestEditorModal';
 
 function MainAppShell() {
-  const { user, authReady, profile, isAdmin, isPrimaryAdmin, signOutUser, updateDailyGoals } =
-    useAuth();
+  const {
+    user,
+    authReady,
+    emailVerified,
+    profile,
+    isAdmin,
+    isPrimaryAdmin,
+    resendVerificationEmail,
+    refreshVerificationStatus,
+    signOutUser,
+    updateDailyGoals,
+  } = useAuth();
   const {
     tests,
     wrongNotes,
@@ -30,6 +40,10 @@ function MainAppShell() {
     latestInsight,
     communityPosts,
     allCommunityPosts,
+    qnaQuestions,
+    allQnaQuestions,
+    qnaAnswers,
+    allQnaAnswers,
     maintenanceConfig,
     adminRoles,
     loading,
@@ -53,9 +67,17 @@ function MainAppShell() {
     adminDeleteCommunityPost,
     grantAdminRole,
     revokeAdminRole,
+    createQnaQuestion,
+    resolveQnaQuestion,
+    adminToggleQnaStatus,
+    adminToggleQnaVisibility,
+    deleteQnaQuestion,
+    createQnaAnswer,
+    deleteQnaAnswer,
   } = useSyncedStudyData();
 
   const [activeView, setActiveView] = useState<AppView>('dashboard');
+  const [communityTab, setCommunityTab] = useState<'tests' | 'qna'>('tests');
   const [selectedTestId, setSelectedTestId] = useState<string | null>(null);
   const [previewCommunityPost, setPreviewCommunityPost] = useState<CommunityPost | null>(null);
   const [studyMode, setStudyMode] = useState<'memorize' | 'test'>('memorize');
@@ -65,6 +87,10 @@ function MainAppShell() {
     if (typeof window === 'undefined') return null;
     return new URLSearchParams(window.location.search).get('share');
   });
+  const [checkingVerify, setCheckingVerify] = useState(false);
+  const [resendingVerify, setResendingVerify] = useState(false);
+  const [verifyNotice, setVerifyNotice] = useState<string | null>(null);
+  const [verifyError, setVerifyError] = useState<string | null>(null);
 
   const [isDark, setIsDark] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
@@ -116,6 +142,106 @@ function MainAppShell() {
 
   if (!user) {
     return <AuthLanding />;
+  }
+
+  if (!emailVerified) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-slate-50 dark:bg-slate-950 p-6">
+        <div className="max-w-md w-full rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-8 space-y-5 shadow-sm">
+          <div className="mx-auto w-14 h-14 rounded-2xl bg-blue-50 dark:bg-blue-950/50 text-blue-600 dark:text-blue-400 flex items-center justify-center">
+            <MailCheck className="w-7 h-7" />
+          </div>
+
+          <div className="text-center space-y-2">
+            <h1 className="text-xl font-bold text-slate-900 dark:text-slate-100">
+              이메일 인증을 완료해 주세요
+            </h1>
+            <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+              <strong className="text-slate-900 dark:text-slate-100">{user.email}</strong>
+              (으)로 본인 확인 메일을 발송했습니다. 메일함(또는 스팸함)의 인증 링크를 클릭한 뒤 아래 확인 버튼을 눌러주세요.
+            </p>
+          </div>
+
+          {verifyNotice && (
+            <div className="rounded-xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 px-4 py-2.5 text-xs text-emerald-800 dark:text-emerald-200 flex items-center gap-2">
+              <CheckCircle2 className="w-4 h-4 shrink-0" />
+              <span>{verifyNotice}</span>
+            </div>
+          )}
+
+          {verifyError && (
+            <div
+              role="alert"
+              className="rounded-xl border border-red-200 dark:border-red-900 bg-red-50 dark:bg-red-950/40 px-4 py-2.5 text-xs text-red-700 dark:text-red-300"
+            >
+              {verifyError}
+            </div>
+          )}
+
+          <div className="space-y-2.5 pt-1">
+            <button
+              type="button"
+              disabled={checkingVerify}
+              onClick={async () => {
+                setCheckingVerify(true);
+                setVerifyError(null);
+                setVerifyNotice(null);
+                try {
+                  const ok = await refreshVerificationStatus();
+                  if (!ok) {
+                    setVerifyError(
+                      '아직 이메일 인증이 확인되지 않았습니다. 메일함의 인증 링크를 먼저 클릭해 주세요.'
+                    );
+                  }
+                } catch {
+                  setVerifyError('인증 상태를 확인하지 못했습니다. 잠시 후 다시 시도해 주세요.');
+                } finally {
+                  setCheckingVerify(false);
+                }
+              }}
+              className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white py-3 px-4 text-sm font-semibold min-h-[44px]"
+            >
+              <RefreshCw className={`w-4 h-4 ${checkingVerify ? 'animate-spin' : ''}`} />
+              {checkingVerify ? '인증 상태 확인 중...' : '인증 완료 확인하고 시작하기'}
+            </button>
+
+            <button
+              type="button"
+              disabled={resendingVerify}
+              onClick={async () => {
+                setResendingVerify(true);
+                setVerifyError(null);
+                setVerifyNotice(null);
+                try {
+                  await resendVerificationEmail();
+                  setVerifyNotice('인증 메일을 다시 보냈습니다. 메일함을 확인해 주세요.');
+                } catch (err: unknown) {
+                  setVerifyError(
+                    err instanceof Error
+                      ? err.message
+                      : '인증 메일 재발송에 실패했습니다. 잠시 후 다시 시도해 주세요.'
+                  );
+                } finally {
+                  setResendingVerify(false);
+                }
+              }}
+              className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-60 text-slate-700 dark:text-slate-200 py-2.5 px-4 text-xs font-semibold min-h-[42px]"
+            >
+              {resendingVerify ? '재발송 중...' : '인증 메일 다시 보내기'}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void signOutUser()}
+              className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl py-2.5 px-4 text-xs font-medium text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              다른 계정으로 로그인
+            </button>
+          </div>
+        </div>
+      </div>
+    );
   }
 
   // Global maintenance lock blocks non-admin users across the entire app
@@ -233,6 +359,11 @@ function MainAppShell() {
             onSaveInsight={saveAiInsight}
             onUpdateGoals={updateDailyGoals}
             onGoCreate={() => setActiveView('create')}
+            onGoQna={() => {
+              setPreviewCommunityPost(null);
+              setCommunityTab('qna');
+              setActiveView('community');
+            }}
             onStartStudy={handleStartStudy}
           />
         )}
@@ -318,13 +449,23 @@ function MainAppShell() {
             <CommunityView
               posts={communityPosts}
               myTests={tests}
+              qnaQuestions={qnaQuestions}
+              qnaAnswers={qnaAnswers}
               currentUserId={user.uid}
+              isAdmin={isAdmin}
+              activeTab={communityTab}
+              onTabChange={setCommunityTab}
               loading={loading}
               onOpenPostStudy={handleOpenCommunityStudy}
               onForkPost={forkCommunityPost}
               onRequestPublishTest={(t) => setShareTargetTest(t)}
               onUnpublishPost={unpublishFromCommunity}
               onGoCreate={() => setActiveView('create')}
+              onCreateQnaQuestion={createQnaQuestion}
+              onResolveQnaQuestion={resolveQnaQuestion}
+              onDeleteQnaQuestion={deleteQnaQuestion}
+              onCreateQnaAnswer={createQnaAnswer}
+              onDeleteQnaAnswer={deleteQnaAnswer}
             />
           ))}
 
@@ -345,11 +486,18 @@ function MainAppShell() {
             adminEmail={user.email || ''}
             maintenanceConfig={maintenanceConfig}
             allPosts={isPrimaryAdmin ? allCommunityPosts : communityPosts}
+            allQnaQuestions={isPrimaryAdmin ? allQnaQuestions : qnaQuestions}
+            allQnaAnswers={isPrimaryAdmin ? allQnaAnswers : qnaAnswers}
             adminRoles={adminRoles}
             onSaveMaintenance={saveMaintenanceConfig}
             onUpdatePost={adminUpdateCommunityPost}
             onDeletePost={adminDeleteCommunityPost}
             onOpenPostPreview={(post) => handleOpenCommunityStudy(post, 'memorize')}
+            onToggleQnaStatus={adminToggleQnaStatus}
+            onToggleQnaVisibility={adminToggleQnaVisibility}
+            onDeleteQnaQuestion={deleteQnaQuestion}
+            onCreateQnaAnswer={createQnaAnswer}
+            onDeleteQnaAnswer={deleteQnaAnswer}
             onGrantAdmin={grantAdminRole}
             onRevokeAdmin={revokeAdminRole}
           />

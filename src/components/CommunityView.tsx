@@ -5,23 +5,44 @@ import {
   BookOpen,
   ClipboardCheck,
   Globe,
+  MessageSquarePlus,
   Plus,
   Search,
   Trash2,
   X,
 } from 'lucide-react';
-import type { BlankTest, CommunityPost } from '../types';
+import type { BlankTest, CommunityPost, QnaAnswer, QnaCategory, QnaQuestion } from '../types';
+import { QnaBoardPanel } from './QnaBoardPanel';
 
 interface CommunityViewProps {
   posts: CommunityPost[];
   myTests: BlankTest[];
+  qnaQuestions: QnaQuestion[];
+  qnaAnswers: QnaAnswer[];
   currentUserId: string;
+  isAdmin?: boolean;
+  activeTab: 'tests' | 'qna';
+  onTabChange: (tab: 'tests' | 'qna') => void;
   loading: boolean;
   onOpenPostStudy: (post: CommunityPost, mode: 'memorize' | 'test') => void;
   onForkPost: (post: CommunityPost) => Promise<BlankTest>;
   onRequestPublishTest: (test: BlankTest) => void;
   onUnpublishPost: (postId: string, sourceTestId?: string) => Promise<void>;
   onGoCreate: () => void;
+  onCreateQnaQuestion: (params: {
+    category: QnaCategory;
+    subject: string;
+    title: string;
+    body: string;
+  }) => Promise<string>;
+  onResolveQnaQuestion: (question: QnaQuestion) => Promise<void>;
+  onDeleteQnaQuestion: (questionId: string) => Promise<void>;
+  onCreateQnaAnswer: (params: {
+    questionId: string;
+    body: string;
+    asAdmin?: boolean;
+  }) => Promise<string>;
+  onDeleteQnaAnswer: (answerId: string) => Promise<void>;
 }
 
 function formatRelativeTime(ts: unknown): string {
@@ -42,14 +63,26 @@ function formatRelativeTime(ts: unknown): string {
 export const CommunityView: React.FC<CommunityViewProps> = ({
   posts,
   myTests,
+  qnaQuestions,
+  qnaAnswers,
   currentUserId,
+  isAdmin = false,
+  activeTab,
+  onTabChange,
   loading,
   onOpenPostStudy,
   onForkPost,
   onRequestPublishTest,
   onUnpublishPost,
   onGoCreate,
+  onCreateQnaQuestion,
+  onResolveQnaQuestion,
+  onDeleteQnaQuestion,
+  onCreateQnaAnswer,
+  onDeleteQnaAnswer,
 }) => {
+  const [qnaComposerOpen, setQnaComposerOpen] = useState(false);
+
   const [search, setSearch] = useState('');
   const [styleFilter, setStyleFilter] = useState<'all' | 'blank' | 'exam'>('all');
   const [subjectFilter, setSubjectFilter] = useState('전체');
@@ -58,6 +91,11 @@ export const CommunityView: React.FC<CommunityViewProps> = ({
   const [forkingId, setForkingId] = useState<string | null>(null);
   const [forkedIds, setForkedIds] = useState<Record<string, boolean>>({});
   const [deletingId, setDeletingId] = useState<string | null>(null);
+
+  const openUnansweredCount = useMemo(() => {
+    const answeredIds = new Set(qnaAnswers.map((a) => a.questionId));
+    return qnaQuestions.filter((q) => q.status === 'open' && !answeredIds.has(q.id)).length;
+  }, [qnaQuestions, qnaAnswers]);
 
   const subjects = useMemo(() => {
     const set = new Set<string>();
@@ -114,23 +152,81 @@ export const CommunityView: React.FC<CommunityViewProps> = ({
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 border-b border-slate-200 dark:border-slate-800 pb-5">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-100">
-            커뮤니티 테스트 광장
+            커뮤니티 · 질문 답변
           </h1>
           <p className="text-sm text-slate-600 dark:text-slate-400 mt-1 tabular-nums">
-            링크 없이 사이트 안에서 바로 공유된 빈칸 노트와 실전 모의평가 {posts.length}개를 풀거나 내 보관함으로 담을 수 있습니다.
+            {activeTab === 'tests'
+              ? `사이트 안에서 바로 공유된 빈칸 노트와 실전 모의평가 ${posts.length}개를 풀거나 내 보관함으로 담을 수 있습니다.`
+              : `궁금한 학습 내용이나 사이트 이용 문의를 올리고 다른 학습자 및 관리자의 답변을 받아보세요.`}
           </p>
         </div>
 
+        {activeTab === 'tests' ? (
+          <button
+            type="button"
+            onClick={() => setPickerOpen(true)}
+            className="inline-flex items-center justify-center gap-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white px-4 py-2.5 text-sm font-semibold transition-colors min-h-[44px] self-start sm:self-auto whitespace-nowrap shrink-0"
+          >
+            <Plus className="w-4 h-4" />
+            내 테스트 올리기
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={() => setQnaComposerOpen(true)}
+            className="inline-flex items-center justify-center gap-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white px-4 py-2.5 text-sm font-semibold transition-colors min-h-[44px] self-start sm:self-auto whitespace-nowrap shrink-0"
+          >
+            <MessageSquarePlus className="w-4 h-4" />
+            질문 올리기
+          </button>
+        )}
+      </div>
+
+      {/* Primary Section Tabs */}
+      <div className="flex items-center gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-800 w-fit max-w-full overflow-x-auto">
         <button
           type="button"
-          onClick={() => setPickerOpen(true)}
-          className="inline-flex items-center justify-center gap-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white px-4 py-2.5 text-sm font-semibold transition-colors min-h-[44px] self-start sm:self-auto whitespace-nowrap shrink-0"
+          onClick={() => onTabChange('tests')}
+          className={`px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold whitespace-nowrap shrink-0 transition-colors tabular-nums ${
+            activeTab === 'tests'
+              ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
+              : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+          }`}
         >
-          <Plus className="w-4 h-4" />
-          내 테스트 올리기
+          테스트 광장 ({posts.length})
+        </button>
+        <button
+          type="button"
+          onClick={() => onTabChange('qna')}
+          className={`px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold whitespace-nowrap shrink-0 transition-colors tabular-nums ${
+            activeTab === 'qna'
+              ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
+              : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+          }`}
+        >
+          질문 · 답변 ({qnaQuestions.length}
+          {openUnansweredCount > 0 ? ` · 미답변 ${openUnansweredCount}` : ''})
         </button>
       </div>
 
+      {activeTab === 'qna' ? (
+        <QnaBoardPanel
+          questions={qnaQuestions}
+          answers={qnaAnswers}
+          currentUserId={currentUserId}
+          isAdmin={isAdmin}
+          loading={loading}
+          composerOpen={qnaComposerOpen}
+          onCloseComposer={() => setQnaComposerOpen(false)}
+          onOpenComposer={() => setQnaComposerOpen(true)}
+          onCreateQuestion={onCreateQnaQuestion}
+          onResolveQuestion={onResolveQnaQuestion}
+          onDeleteQuestion={onDeleteQnaQuestion}
+          onCreateAnswer={onCreateQnaAnswer}
+          onDeleteAnswer={onDeleteQnaAnswer}
+        />
+      ) : (
+        <>
       {/* Filters & Search */}
       <div className="space-y-3">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
@@ -357,6 +453,8 @@ export const CommunityView: React.FC<CommunityViewProps> = ({
             );
           })}
         </div>
+      )}
+        </>
       )}
 
       {/* Picker Modal: Choose one of user's saved tests to publish */}

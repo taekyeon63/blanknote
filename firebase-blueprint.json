@@ -178,6 +178,42 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "email", "grantedBy", "createdAt"]
+    },
+    "QnaQuestion": {
+      "title": "QnaQuestion",
+      "description": "User-submitted study or site inquiry question visible in the community Q&A board.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "category": { "type": "string", "enum": ["study", "question", "suggestion", "bug"] },
+        "subject": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "body": { "type": "string", "minLength": 1, "maxLength": 3000 },
+        "status": { "type": "string", "enum": ["open", "resolved"] },
+        "visibility": { "type": "string", "enum": ["public", "hidden"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "authorName", "category", "subject", "title", "body", "status", "visibility", "createdAt", "updatedAt"]
+    },
+    "QnaAnswer": {
+      "title": "QnaAnswer",
+      "description": "Community or verified administrator reply to a QnaQuestion.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "questionId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "isAdminReply": { "type": "boolean" },
+        "body": { "type": "string", "minLength": 1, "maxLength": 3000 },
+        "visibility": { "type": "string", "enum": ["public", "hidden"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "questionId", "ownerId", "authorName", "isAdminReply", "body", "visibility", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -220,6 +256,14 @@
     "/admins/{adminId}": {
       "schema": { "$ref": "#/entities/AdminRole" },
       "description": "Authorized administrator accounts for community moderation and maintenance."
+    },
+    "/qnaQuestions/{questionId}": {
+      "schema": { "$ref": "#/entities/QnaQuestion" },
+      "description": "Community Q&A questions asked by signed-in users."
+    },
+    "/qnaAnswers/{answerId}": {
+      "schema": { "$ref": "#/entities/QnaAnswer" },
+      "description": "Answers posted by learners and verified admins for Q&A questions."
     }
   }
 }
