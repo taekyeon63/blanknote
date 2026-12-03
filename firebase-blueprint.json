@@ -214,6 +214,41 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "questionId", "ownerId", "authorName", "isAdminReply", "body", "visibility", "createdAt", "updatedAt"]
+    },
+    "UserAccount": {
+      "title": "UserAccount",
+      "description": "Account coin balance, tutorial progress, and admin moderation status (isolated strictly to owner and admins).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "email": { "type": "string", "minLength": 3, "maxLength": 200 },
+        "coins": { "type": "integer" },
+        "accountStatus": { "type": "string", "enum": ["active", "restricted", "suspended"] },
+        "tutorialCompleted": { "type": "boolean" },
+        "lastTxId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "displayName", "email", "coins", "accountStatus", "tutorialCompleted", "createdAt", "updatedAt"]
+    },
+    "CoinTransaction": {
+      "title": "CoinTransaction",
+      "description": "Immutable ledger of mission rewards, AI quiz coin spending, and admin adjustments.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "type": { "type": "string", "enum": ["mission", "ai_spend", "admin_adjust"] },
+        "missionKey": { "type": "string", "enum": ["create_test", "answer_qna", "receive_qna_answer", "complete_study", "ai_quiz", "admin_adjust"] },
+        "refId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "amount": { "type": "integer" },
+        "description": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "actorId", "type", "missionKey", "refId", "amount", "description", "createdAt"]
     }
   },
   "firestore": {
@@ -224,6 +259,14 @@
     "/users/{userId}/private/{docId}": {
       "schema": { "$ref": "#/entities/UserPrivateInfo" },
       "description": "Isolated PII storage accessible strictly by the document owner."
+    },
+    "/userAccounts/{userId}": {
+      "schema": { "$ref": "#/entities/UserAccount" },
+      "description": "User coin balance, tutorial state, and admin-managed account status."
+    },
+    "/coinTransactions/{txId}": {
+      "schema": { "$ref": "#/entities/CoinTransaction" },
+      "description": "Immutable coin reward and spend ledger."
     },
     "/tests/{testId}": {
       "schema": { "$ref": "#/entities/BlankTest" },
@@ -267,3 +310,4 @@
     }
   }
 }
+

@@ -2,6 +2,7 @@ import React, { useMemo, useRef, useState } from 'react';
 import {
   Check,
   CheckCircle2,
+  HelpCircle,
   Loader2,
   Play,
   RotateCcw,
@@ -18,7 +19,8 @@ import type {
   WrongNote,
 } from '../types';
 import { getChosungHint, isAnswerMatch } from '../utils/koreanNormalize';
-import { formatUiError, postJsonWithRetry } from '../utils/apiClient';
+import { formatUiError } from '../utils/apiClient';
+import { generateLocalWrongNotesQuiz } from '../utils/localBlankGenerator';
 
 interface WrongNotesViewProps {
   wrongNotes: WrongNote[];
@@ -38,6 +40,7 @@ interface WrongNotesViewProps {
     sourcePageCount: number;
     items: BlankItem[];
   }) => Promise<BlankTest>;
+  onAfterCreateTest?: (test: BlankTest) => Promise<void>;
   onStartStudy: (test: BlankTest, mode: 'memorize' | 'test') => void;
 }
 
@@ -71,6 +74,7 @@ export const WrongNotesView: React.FC<WrongNotesViewProps> = ({
   onDeleteNote,
   onRecordReviewSession,
   onSaveGeneratedTest,
+  onAfterCreateTest,
   onStartStudy,
 }) => {
   const [statusFilter, setStatusFilter] = useState<'active' | 'mastered'>('active');
@@ -78,6 +82,7 @@ export const WrongNotesView: React.FC<WrongNotesViewProps> = ({
 
   // Interactive focused wrong-note review quiz
   const [reviewMode, setReviewMode] = useState(false);
+  const [showReviewChosung, setShowReviewChosung] = useState(true);
   const [reviewQueue, setReviewQueue] = useState<WrongNote[]>([]);
   const [reviewIdx, setReviewIdx] = useState(0);
   const [reviewInput, setReviewInput] = useState('');
@@ -143,7 +148,7 @@ export const WrongNotesView: React.FC<WrongNotesViewProps> = ({
 
   const handleGenerateFromWrong = async () => {
     if (aiDisabled) {
-      setAiError(maintenanceMessage || '현재 관리자가 AI 문제 생성 기능을 점검 중입니다.');
+      setAiError(maintenanceMessage || '현재 관리자가 문제 생성 기능을 점검 중입니다.');
       return;
     }
     if (aiTargetNotes.length === 0) {
@@ -153,40 +158,21 @@ export const WrongNotesView: React.FC<WrongNotesViewProps> = ({
     setAiError(null);
     setIsGeneratingAi(true);
     try {
-      const data = await postJsonWithRetry<{
-        title?: string;
-        subject?: string;
-        items?: BlankItem[];
-      }>(
-        '/api/generate-from-wrong-notes',
-        {
-          wrongNotes: aiTargetNotes.map((n) => ({
-            id: n.id,
-            subject: n.subject,
-            testTitle: n.testTitle,
-            contextText: n.contextText,
-            correctAnswer: n.correctAnswer,
-            lastUserAnswer: n.lastUserAnswer,
-            explanation: n.explanation,
-            wrongCount: n.wrongCount,
-          })),
-          difficulty: aiDifficulty,
-          quizStyle: aiQuizStyle,
-          examFormat: aiExamFormat,
-          subjectHint: subjectFilter !== '전체' ? subjectFilter : undefined,
-        },
-        { maxRetries: 2 }
-      );
+      const generated = generateLocalWrongNotesQuiz({
+        wrongNotes: aiTargetNotes,
+        difficulty: aiDifficulty,
+        quizStyle: aiQuizStyle,
+        examFormat: aiExamFormat,
+        subjectHint: subjectFilter !== '전체' ? subjectFilter : undefined,
+      });
       setGeneratedDraft({
-        title:
-          data.title ||
-          (aiQuizStyle === 'exam' ? '오답 공략 실전 모의고사' : '오답 취약 개념 변형 테스트'),
-        subject: data.subject || (subjectFilter !== '전체' ? subjectFilter : '오답 취약 개념'),
-        items: data.items || [],
+        title: generated.title,
+        subject: generated.subject,
+        items: generated.items,
       });
     } catch (err: unknown) {
       setAiError(
-        formatUiError(err, '문제 생성 중 일시적 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.')
+        formatUiError(err, '문제 생성 중 오류가 발생했습니다. 다시 시도해 주세요.')
       );
     } finally {
       setIsGeneratingAi(false);
@@ -204,6 +190,9 @@ export const WrongNotesView: React.FC<WrongNotesViewProps> = ({
         sourcePageCount: 0,
         items: generatedDraft.items,
       });
+      if (onAfterCreateTest) {
+        await onAfterCreateTest(saved).catch(() => undefined);
+      }
       setGeneratedDraft(null);
       setShowAiGenerator(false);
       if (launchMode) {
@@ -293,12 +282,33 @@ export const WrongNotesView: React.FC<WrongNotesViewProps> = ({
               {current.contextText.replace(`[ ${current.correctAnswer} ]`, '[   ?   ]')}
             </div>
 
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              초성 힌트:{' '}
-              <span className="font-semibold text-slate-700 dark:text-slate-200">
-                {getChosungHint(current.correctAnswer)}
-              </span>
-            </p>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                {showReviewChosung ? (
+                  <>
+                    초성 힌트:{' '}
+                    <span className="font-semibold text-slate-700 dark:text-slate-200">
+                      {getChosungHint(current.correctAnswer)}
+                    </span>
+                  </>
+                ) : (
+                  <span>글자 수: {current.correctAnswer.length}자 (초성 힌트 꺼짐)</span>
+                )}
+              </p>
+
+              <button
+                type="button"
+                onClick={() => setShowReviewChosung((v) => !v)}
+                className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
+                  showReviewChosung
+                    ? 'border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300'
+                    : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                }`}
+              >
+                <HelpCircle className="w-3.5 h-3.5" />
+                초성 힌트 {showReviewChosung ? 'ON' : 'OFF'}
+              </button>
+            </div>
 
             <form onSubmit={(e) => void handleCheckReview(e)} className="space-y-3">
               <input
@@ -392,7 +402,7 @@ export const WrongNotesView: React.FC<WrongNotesViewProps> = ({
               className="inline-flex items-center justify-center gap-2 rounded-xl border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/50 hover:bg-blue-100 dark:hover:bg-blue-950 disabled:opacity-50 text-blue-700 dark:text-blue-300 px-4 py-2.5 text-sm font-semibold min-h-[44px] whitespace-nowrap"
             >
               <Sparkles className="w-4 h-4" />
-              {aiDisabled ? '틀린 개념 AI 출제 (점검중)' : '틀린 개념으로 AI 새 문제 만들기'}
+              {aiDisabled ? '틀린 개념 출제 (점검중)' : '틀린 개념으로 새 문제 만들기'}
             </button>
 
             {activeNotes.length > 0 && (
@@ -409,13 +419,13 @@ export const WrongNotesView: React.FC<WrongNotesViewProps> = ({
         )}
       </div>
 
-      {/* Inline AI New Problem Generator from Wrong Concepts */}
+      {/* Inline New Problem Generator from Wrong Concepts */}
       {showAiGenerator && (
         <div className="rounded-2xl border border-blue-200 dark:border-blue-900 bg-white dark:bg-slate-900 p-5 sm:p-6 space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
             <div>
               <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
-                틀린 개념 기반 AI 문제 출제
+                틀린 개념 기반 문제 출제
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
                 {subjectFilter === '전체' ? '전체 과목' : `${subjectFilter} 과목`} 오답{' '}

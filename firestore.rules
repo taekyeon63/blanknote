@@ -53,6 +53,16 @@ service cloud.firestore {
         );
     }
 
+    function isAccountSuspended() {
+      return exists(/databases/$(database)/documents/userAccounts/$(request.auth.uid))
+        && get(/databases/$(database)/documents/userAccounts/$(request.auth.uid)).data.accountStatus == 'suspended';
+    }
+
+    function isAccountRestricted() {
+      return exists(/databases/$(database)/documents/userAccounts/$(request.auth.uid))
+        && get(/databases/$(database)/documents/userAccounts/$(request.auth.uid)).data.accountStatus in ['restricted', 'suspended'];
+    }
+
     // --- Validation Blueprints ---
     function isValidUserProfile(data, userId) {
       return data.ownerId is string
@@ -84,6 +94,51 @@ service cloud.firestore {
         && data.email.size() <= 200
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
+    }
+
+    function isValidUserAccount(data, userId) {
+      return data.id is string
+        && data.id == userId
+        && isValidId(data.id)
+        && data.ownerId is string
+        && data.ownerId == userId
+        && isValidId(data.ownerId)
+        && data.displayName is string
+        && data.displayName.size() >= 1
+        && data.displayName.size() <= 100
+        && data.email is string
+        && data.email.size() >= 3
+        && data.email.size() <= 200
+        && data.coins is int
+        && data.coins >= 0
+        && data.coins <= 1000000
+        && data.accountStatus in ['active', 'restricted', 'suspended']
+        && data.tutorialCompleted is bool
+        && (!('lastTxId' in data) || (data.lastTxId is string && isValidId(data.lastTxId)))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCoinTransaction(data, txId) {
+      return data.id is string
+        && data.id == txId
+        && isValidId(data.id)
+        && data.ownerId is string
+        && isValidId(data.ownerId)
+        && data.actorId is string
+        && data.actorId == request.auth.uid
+        && isValidId(data.actorId)
+        && data.type in ['mission', 'ai_spend', 'admin_adjust']
+        && data.missionKey in ['create_test', 'answer_qna', 'receive_qna_answer', 'complete_study', 'ai_quiz', 'admin_adjust']
+        && data.refId is string
+        && isValidId(data.refId)
+        && data.amount is int
+        && data.amount >= -1000000
+        && data.amount <= 1000000
+        && data.description is string
+        && data.description.size() >= 1
+        && data.description.size() <= 200
+        && data.createdAt is timestamp;
     }
 
     function isValidBlankTest(data, testId) {
@@ -410,11 +465,122 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+    match /userAccounts/{userId} {
+      allow get: if isValidId(userId) && isSignedIn() && (isOwner(userId) || isAdmin());
+      allow list: if isSignedIn() && (resource.data.ownerId == request.auth.uid || isAdminEmail());
+      allow create: if isSignedInVerified()
+        && isValidId(userId)
+        && isOwner(userId)
+        && incoming().keys().hasAll(['id', 'ownerId', 'displayName', 'email', 'coins', 'accountStatus', 'tutorialCompleted', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['id', 'ownerId', 'displayName', 'email', 'coins', 'accountStatus', 'tutorialCompleted', 'lastTxId', 'createdAt', 'updatedAt'])
+        && isValidUserAccount(incoming(), userId)
+        && incoming().coins == 0
+        && incoming().accountStatus == 'active'
+        && incoming().tutorialCompleted == false
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedInVerified()
+        && isValidId(userId)
+        && isValidUserAccount(incoming(), userId)
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['coins', 'accountStatus', 'tutorialCompleted', 'displayName', 'lastTxId', 'updatedAt']))
+          || (
+            isOwner(userId)
+            && existing().accountStatus != 'suspended'
+            && incoming().coins == existing().coins
+            && incoming().accountStatus == existing().accountStatus
+            && incoming().diff(existing()).affectedKeys().hasOnly(['tutorialCompleted', 'displayName', 'updatedAt'])
+          )
+          || (
+            isOwner(userId)
+            && existing().accountStatus == 'active'
+            && incoming().accountStatus == existing().accountStatus
+            && incoming().diff(existing()).affectedKeys().hasOnly(['coins', 'lastTxId', 'updatedAt'])
+            && incoming().lastTxId is string
+            && isValidId(incoming().lastTxId)
+            && !exists(/databases/$(database)/documents/coinTransactions/$(incoming().lastTxId))
+            && existsAfter(/databases/$(database)/documents/coinTransactions/$(incoming().lastTxId))
+            && getAfter(/databases/$(database)/documents/coinTransactions/$(incoming().lastTxId)).data.ownerId == userId
+            && getAfter(/databases/$(database)/documents/coinTransactions/$(incoming().lastTxId)).data.createdAt == request.time
+            && (
+              (
+                incoming().coins == existing().coins + 5
+                && getAfter(/databases/$(database)/documents/coinTransactions/$(incoming().lastTxId)).data.type == 'mission'
+                && getAfter(/databases/$(database)/documents/coinTransactions/$(incoming().lastTxId)).data.amount == 5
+              )
+              || (
+                existing().coins >= 10
+                && incoming().coins == existing().coins - 10
+                && getAfter(/databases/$(database)/documents/coinTransactions/$(incoming().lastTxId)).data.type == 'ai_spend'
+                && getAfter(/databases/$(database)/documents/coinTransactions/$(incoming().lastTxId)).data.amount == -10
+              )
+            )
+          )
+        );
+      allow delete: if false;
+    }
+
+    match /coinTransactions/{txId} {
+      allow get: if isValidId(txId) && isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.ownerId == request.auth.uid || isAdminEmail());
+      allow create: if isSignedInVerified()
+        && isValidId(txId)
+        && incoming().keys().hasAll(['id', 'ownerId', 'actorId', 'type', 'missionKey', 'refId', 'amount', 'description', 'createdAt'])
+        && incoming().keys().hasOnly(['id', 'ownerId', 'actorId', 'type', 'missionKey', 'refId', 'amount', 'description', 'createdAt'])
+        && isValidCoinTransaction(incoming(), txId)
+        && incoming().createdAt == request.time
+        && (
+          (isAdmin() && incoming().type == 'admin_adjust' && incoming().missionKey == 'admin_adjust')
+          || (
+            incoming().ownerId == request.auth.uid
+            && !isAccountSuspended()
+            && incoming().type == 'ai_spend'
+            && incoming().missionKey == 'ai_quiz'
+            && incoming().amount == -10
+          )
+          || (
+            incoming().ownerId == request.auth.uid
+            && !isAccountSuspended()
+            && incoming().type == 'mission'
+            && incoming().amount == 5
+            && (
+              (
+                incoming().missionKey == 'create_test'
+                && exists(/databases/$(database)/documents/tests/$(incoming().refId))
+                && get(/databases/$(database)/documents/tests/$(incoming().refId)).data.ownerId == request.auth.uid
+              )
+              || (
+                incoming().missionKey == 'answer_qna'
+                && exists(/databases/$(database)/documents/qnaQuestions/$(incoming().refId))
+                && get(/databases/$(database)/documents/qnaQuestions/$(incoming().refId)).data.ownerId != request.auth.uid
+              )
+              || (
+                incoming().missionKey == 'receive_qna_answer'
+                && exists(/databases/$(database)/documents/qnaQuestions/$(incoming().refId))
+                && get(/databases/$(database)/documents/qnaQuestions/$(incoming().refId)).data.ownerId == request.auth.uid
+              )
+              || (
+                incoming().missionKey == 'complete_study'
+                && exists(/databases/$(database)/documents/studyLogs/$(incoming().refId))
+                && get(/databases/$(database)/documents/studyLogs/$(incoming().refId)).data.ownerId == request.auth.uid
+              )
+            )
+          )
+        );
+      allow update: if false;
+      allow delete: if false;
+    }
+
     match /tests/{testId} {
       allow get: if isValidId(testId) && isSignedIn() && existing().ownerId == request.auth.uid;
       allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
       allow create: if isSignedInVerified()
         && isValidId(testId)
+        && (isAdmin() || !isAccountSuspended())
         && incoming().keys().hasAll(['id', 'ownerId', 'title', 'subject', 'sourcePageCount', 'totalBlanks', 'bestScore', 'attemptCount', 'items', 'createdAt', 'updatedAt'])
         && incoming().keys().hasOnly(['id', 'ownerId', 'title', 'subject', 'sourcePageCount', 'totalBlanks', 'bestScore', 'attemptCount', 'shareId', 'communityPostId', 'items', 'createdAt', 'updatedAt'])
         && isValidBlankTest(incoming(), testId)
@@ -422,6 +588,7 @@ service cloud.firestore {
         && incoming().updatedAt == request.time;
       allow update: if isSignedInVerified()
         && isValidId(testId)
+        && (isAdmin() || !isAccountSuspended())
         && isValidBlankTest(incoming(), testId)
         && existing().ownerId == request.auth.uid
         && incoming().id == existing().id
@@ -442,6 +609,7 @@ service cloud.firestore {
       allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
       allow create: if isSignedInVerified()
         && isValidId(noteId)
+        && (isAdmin() || !isAccountSuspended())
         && incoming().keys().hasAll(['id', 'ownerId', 'testId', 'testTitle', 'subject', 'contextText', 'correctAnswer', 'lastUserAnswer', 'explanation', 'wrongCount', 'correctStreak', 'status', 'createdAt', 'updatedAt'])
         && incoming().keys().hasOnly(['id', 'ownerId', 'testId', 'testTitle', 'subject', 'contextText', 'correctAnswer', 'lastUserAnswer', 'explanation', 'wrongCount', 'correctStreak', 'status', 'createdAt', 'updatedAt'])
         && isValidWrongNote(incoming(), noteId)
@@ -449,6 +617,7 @@ service cloud.firestore {
         && incoming().updatedAt == request.time;
       allow update: if isSignedInVerified()
         && isValidId(noteId)
+        && (isAdmin() || !isAccountSuspended())
         && isValidWrongNote(incoming(), noteId)
         && existing().ownerId == request.auth.uid
         && incoming().id == existing().id
@@ -465,6 +634,7 @@ service cloud.firestore {
       allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
       allow create: if isSignedInVerified()
         && isValidId(logId)
+        && (isAdmin() || !isAccountSuspended())
         && incoming().keys().hasAll(['id', 'ownerId', 'dateKey', 'testId', 'testTitle', 'subject', 'mode', 'durationSeconds', 'totalBlanks', 'correctCount', 'accuracy', 'createdAt'])
         && incoming().keys().hasOnly(['id', 'ownerId', 'dateKey', 'testId', 'testTitle', 'subject', 'mode', 'durationSeconds', 'totalBlanks', 'correctCount', 'accuracy', 'createdAt'])
         && isValidStudyLog(incoming(), logId)
@@ -478,6 +648,7 @@ service cloud.firestore {
       allow list: if false;
       allow create: if isSignedInVerified()
         && isValidId(shareId)
+        && (isAdmin() || !isAccountSuspended())
         && incoming().keys().hasAll(['id', 'ownerId', 'sourceTestId', 'authorName', 'title', 'subject', 'totalBlanks', 'items', 'createdAt', 'updatedAt'])
         && incoming().keys().hasOnly(['id', 'ownerId', 'sourceTestId', 'authorName', 'title', 'subject', 'totalBlanks', 'items', 'createdAt', 'updatedAt'])
         && isValidSharedTest(incoming(), shareId)
@@ -487,6 +658,7 @@ service cloud.firestore {
         && get(/databases/$(database)/documents/tests/$(incoming().sourceTestId)).data.ownerId == request.auth.uid;
       allow update: if isSignedInVerified()
         && isValidId(shareId)
+        && (isAdmin() || !isAccountSuspended())
         && isValidSharedTest(incoming(), shareId)
         && existing().ownerId == request.auth.uid
         && incoming().id == existing().id
@@ -510,7 +682,7 @@ service cloud.firestore {
         && incoming().visibility == 'public'
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
-        && (isAdmin() || !isCommunityMaintenanceActive())
+        && (isAdmin() || (!isCommunityMaintenanceActive() && !isAccountRestricted()))
         && exists(/databases/$(database)/documents/tests/$(incoming().sourceTestId))
         && get(/databases/$(database)/documents/tests/$(incoming().sourceTestId)).data.ownerId == request.auth.uid;
       allow update: if isSignedInVerified()
@@ -523,7 +695,7 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && (
           (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'subject', 'description', 'visibility', 'totalBlanks', 'itemCount', 'items', 'updatedAt']))
-          || (existing().ownerId == request.auth.uid && !isCommunityMaintenanceActive() && incoming().visibility == existing().visibility && incoming().diff(existing()).affectedKeys().hasOnly(['authorName', 'title', 'subject', 'description', 'quizStyle', 'totalBlanks', 'itemCount', 'items', 'updatedAt']))
+          || (existing().ownerId == request.auth.uid && !isCommunityMaintenanceActive() && !isAccountRestricted() && incoming().visibility == existing().visibility && incoming().diff(existing()).affectedKeys().hasOnly(['authorName', 'title', 'subject', 'description', 'quizStyle', 'totalBlanks', 'itemCount', 'items', 'updatedAt']))
         );
       allow delete: if isValidId(postId) && isSignedInVerified() && (existing().ownerId == request.auth.uid || isAdmin());
     }
@@ -544,7 +716,7 @@ service cloud.firestore {
         && incoming().visibility == 'public'
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
-        && (isAdmin() || !isCommunityMaintenanceActive());
+        && (isAdmin() || (!isCommunityMaintenanceActive() && !isAccountRestricted()));
       allow update: if isSignedInVerified()
         && isValidId(questionId)
         && isValidQnaQuestion(incoming(), questionId)
@@ -558,6 +730,7 @@ service cloud.firestore {
             existing().ownerId == request.auth.uid
             && existing().status == 'open'
             && !isCommunityMaintenanceActive()
+            && !isAccountRestricted()
             && incoming().visibility == existing().visibility
             && incoming().diff(existing()).affectedKeys().hasOnly(['authorName', 'category', 'subject', 'title', 'body', 'status', 'updatedAt'])
           )
@@ -581,7 +754,7 @@ service cloud.firestore {
         && (!incoming().isAdminReply || isAdmin())
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
-        && (isAdmin() || !isCommunityMaintenanceActive())
+        && (isAdmin() || (!isCommunityMaintenanceActive() && !isAccountRestricted()))
         && exists(/databases/$(database)/documents/qnaQuestions/$(incoming().questionId))
         && (
           get(/databases/$(database)/documents/qnaQuestions/$(incoming().questionId)).data.visibility == 'public'
@@ -600,6 +773,7 @@ service cloud.firestore {
           || (
             existing().ownerId == request.auth.uid
             && !isCommunityMaintenanceActive()
+            && !isAccountRestricted()
             && incoming().visibility == existing().visibility
             && incoming().isAdminReply == existing().isAdminReply
             && incoming().diff(existing()).affectedKeys().hasOnly(['authorName', 'body', 'updatedAt'])

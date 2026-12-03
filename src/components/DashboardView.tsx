@@ -1,64 +1,66 @@
 import React, { useMemo, useState } from 'react';
 import {
-  ArrowRight,
   CheckCircle2,
+  Coins,
   Flame,
-  Loader2,
+  HelpCircle,
   MessageSquare,
   Plus,
-  Sparkles,
-  Target,
 } from 'lucide-react';
 import type {
-  AiInsight,
   BlankTest,
+  CoinTransaction,
+  QnaAnswer,
+  QnaQuestion,
   StudyLog,
+  UserAccount,
   UserProfile,
   WrongNote,
 } from '../types';
 import { getLocalDateKey } from '../utils/koreanNormalize';
-import { formatUiError, postJsonWithRetry } from '../utils/apiClient';
 
 interface DashboardViewProps {
   profile: UserProfile | null;
+  userAccount: UserAccount | null;
+  isAdmin?: boolean;
   tests: BlankTest[];
   wrongNotes: WrongNote[];
   studyLogs: StudyLog[];
-  latestInsight: AiInsight | null;
-  aiDisabled?: boolean;
-  maintenanceMessage?: string;
-  onSaveInsight: (insight: {
-    summaryFeedback: string;
-    strengths: string[];
-    focusAreas: string[];
-    recommendedMinutes: number;
-    recommendedBlanks: number;
-    routineTip: string;
-  }) => Promise<void>;
+  coinTransactions: CoinTransaction[];
+  qnaQuestions: QnaQuestion[];
+  qnaAnswers: QnaAnswer[];
+  currentUserId: string;
   onUpdateGoals: (minutes: number, blanks: number) => Promise<void>;
+  onOpenTutorial: () => void;
+  onClaimQnaReward?: (questionId: string) => Promise<void>;
   onGoCreate: () => void;
   onGoQna: () => void;
+  onGoWrongNotes: () => void;
   onStartStudy: (test: BlankTest, mode: 'memorize' | 'test') => void;
 }
 
 export const DashboardView: React.FC<DashboardViewProps> = ({
   profile,
+  userAccount,
+  isAdmin = false,
   tests,
   wrongNotes,
   studyLogs,
-  latestInsight,
-  aiDisabled = false,
-  maintenanceMessage,
-  onSaveInsight,
+  coinTransactions,
+  qnaQuestions,
+  qnaAnswers,
+  currentUserId,
   onUpdateGoals,
+  onOpenTutorial,
+  onClaimQnaReward,
   onGoCreate,
   onGoQna,
+  onGoWrongNotes,
   onStartStudy,
 }) => {
   const [chartDays, setChartDays] = useState<7 | 14>(7);
   const [hoveredDayIdx, setHoveredDayIdx] = useState<number | null>(null);
-  const [loadingAi, setLoadingAi] = useState(false);
-  const [aiError, setAiError] = useState<string | null>(null);
+  const [claimingQId, setClaimingQId] = useState<string | null>(null);
   const [editingGoal, setEditingGoal] = useState(false);
   const [goalMinInput, setGoalMinInput] = useState(profile?.dailyGoalMinutes || 30);
   const [goalBlanksInput, setGoalBlanksInput] = useState(profile?.dailyGoalBlanks || 25);
@@ -173,50 +175,33 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const minutePct = Math.min(100, Math.round((metrics.todayMinutes / goalMinutes) * 100));
   const blankPct = Math.min(100, Math.round((metrics.todayBlanks / goalBlanks) * 100));
 
-  const handleGenerateAiFeedback = async () => {
-    if (aiDisabled) {
-      setAiError(maintenanceMessage || '현재 관리자가 AI 기능을 점검 중입니다.');
-      return;
-    }
-    setLoadingAi(true);
-    setAiError(null);
-    try {
-      const data = await postJsonWithRetry<{
-        summaryFeedback: string;
-        strengths: string[];
-        focusAreas: string[];
-        recommendedMinutes: number;
-        recommendedBlanks: number;
-        routineTip: string;
-      }>(
-        '/api/feedback',
-        {
-          todayMinutes: metrics.todayMinutes,
-          todayBlanks: metrics.todayBlanks,
-          totalMinutes7d: metrics.totalMinutes7d,
-          avgAccuracy: metrics.avgAccuracy,
-          streakDays: profile?.streakDays || 0,
-          activeWrongCount: metrics.activeWrongCount,
-          masteredWrongCount: metrics.masteredWrongCount,
-          currentGoalMinutes: goalMinutes,
-          currentGoalBlanks: goalBlanks,
-          subjectBreakdown: metrics.subjectBreakdown,
-          recentWrongTopics: wrongNotes
-            .filter((n) => n.status === 'active')
-            .slice(0, 8)
-            .map((n) => n.correctAnswer),
-        },
-        { maxRetries: 2 }
+  const missionSummary = useMemo(() => {
+    const createCount = coinTransactions.filter((t) => t.missionKey === 'create_test').length;
+    const receiveCount = coinTransactions.filter((t) => t.missionKey === 'receive_qna_answer').length;
+    const answerCount = coinTransactions.filter((t) => t.missionKey === 'answer_qna').length;
+    const studyCount = coinTransactions.filter((t) => t.missionKey === 'complete_study').length;
+
+    const unclaimedAnsweredQuestion = qnaQuestions.find((q) => {
+      if (q.ownerId !== currentUserId) return false;
+      const hasExternalReply = qnaAnswers.some(
+        (a) => a.questionId === q.id && (a.ownerId !== currentUserId || a.isAdminReply)
       );
-      await onSaveInsight(data);
-    } catch (err: unknown) {
-      setAiError(
-        formatUiError(err, 'AI 학습 분석을 불러오는 중 일시적 오류가 발생했습니다. 다시 시도해 주세요.')
+      if (!hasExternalReply) return false;
+      return !coinTransactions.some(
+        (t) => t.missionKey === 'receive_qna_answer' && t.refId === q.id
       );
-    } finally {
-      setLoadingAi(false);
-    }
-  };
+    });
+
+    return {
+      createCount,
+      receiveCount,
+      answerCount,
+      studyCount,
+      unclaimedAnsweredQuestion,
+    };
+  }, [coinTransactions, qnaQuestions, qnaAnswers, currentUserId]);
+
+  const currentCoins = userAccount?.coins ?? 0;
 
   return (
     <div className="max-w-7xl mx-auto space-y-6">
@@ -224,14 +209,23 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 border-b border-slate-200 dark:border-slate-800 pb-5">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-100">
-            학습 루틴 & 진행 상황 대시보드
+            학습 루틴 &amp; 진행 상황 대시보드
           </h1>
           <p className="text-sm text-slate-600 dark:text-slate-400 mt-1">
-            오늘 공부한 시간과 성취도를 확인하고 AI가 추천하는 맞춤 목표를 이어가세요.
+            오늘 공부한 시간과 성취도를 확인하고 미션으로 코인을 모아보세요.
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5 self-start sm:self-auto">
+          <button
+            type="button"
+            onClick={onOpenTutorial}
+            className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 px-3.5 py-2.5 text-sm font-medium transition-colors min-h-[44px] whitespace-nowrap"
+          >
+            <HelpCircle className="w-4 h-4 text-slate-500" />
+            사용 가이드
+          </button>
+
           <button
             type="button"
             onClick={onGoQna}
@@ -247,7 +241,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             className="inline-flex items-center justify-center gap-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white px-4 py-2.5 text-sm font-semibold transition-colors min-h-[44px] whitespace-nowrap"
           >
             <Plus className="w-4 h-4" />
-            사진으로 빈칸 만들기
+            빈칸 만들기
           </button>
         </div>
       </div>
@@ -598,139 +592,169 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           )}
         </div>
 
-        {/* Right 5 cols: AI Personalized Feedback & Daily Goal Recommendation */}
+        {/* Right 5 cols: Mission & Coin Status */}
         <div className="lg:col-span-5 space-y-5">
           <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-5">
             <div className="flex items-start justify-between gap-3">
               <div>
                 <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
-                  개인화 AI 학습 피드백 & 목표 추천
+                  미션 · 코인 현황
                 </h2>
-                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                  공부 시간·성취도·오답 패턴을 종합해 오늘의 적정 루틴을 제안합니다.
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
+                  AI 빈칸 테스트 1회 출제 = 10코인 · 미션 완료마다 +5코인 적립
                 </p>
               </div>
-              <Sparkles className="w-5 h-5 text-blue-600 dark:text-blue-400 shrink-0" />
+              <Coins className="w-5 h-5 text-amber-500 shrink-0" />
             </div>
 
-            {aiError && (
-              <div className="rounded-xl border border-red-200 dark:border-red-900 bg-red-50 dark:bg-red-950/40 p-3 text-xs text-red-700 dark:text-red-300">
-                {aiError}
+            <div className="rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200/80 dark:border-slate-800 p-4 flex items-center justify-between gap-3">
+              <div>
+                <span className="text-xs text-slate-500 dark:text-slate-400 block">보유 코인</span>
+                <span className="text-2xl font-bold font-mono-nums text-slate-900 dark:text-slate-100">
+                  {isAdmin ? '무제한 (관리자)' : `${currentCoins} 코인`}
+                </span>
               </div>
-            )}
+              <button
+                type="button"
+                onClick={onGoCreate}
+                className="rounded-xl bg-blue-600 hover:bg-blue-700 text-white px-3.5 py-2 text-xs font-semibold whitespace-nowrap min-h-[38px]"
+              >
+                {isAdmin || currentCoins >= 10 ? 'AI 출제하기' : '만들기 이동'}
+              </button>
+            </div>
 
-            {latestInsight ? (
-              <div className="space-y-4">
-                <p className="text-sm text-slate-700 dark:text-slate-200 leading-relaxed">
-                  {latestInsight.summaryFeedback}
-                </p>
+            <div className="divide-y divide-slate-100 dark:divide-slate-800">
+              <div className="py-3 flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="text-sm font-medium text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
+                    {missionSummary.createCount > 0 && (
+                      <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                    )}
+                    빈칸 테스트 만들기
+                  </p>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 tabular-nums mt-0.5">
+                    +5코인 · 달성 {missionSummary.createCount}회
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={onGoCreate}
+                  className="rounded-lg border border-slate-200 dark:border-slate-700 px-3 py-1.5 text-xs font-semibold text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/40 shrink-0 whitespace-nowrap"
+                >
+                  만들기
+                </button>
+              </div>
 
-                <div className="rounded-xl bg-blue-50/70 dark:bg-blue-950/40 border border-blue-200/80 dark:border-blue-900 p-4 space-y-3">
-                  <div className="flex items-center justify-between">
-                    <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-blue-800 dark:text-blue-300">
-                      <Target className="w-4 h-4" />
-                      AI 추천 오늘의 목표
-                    </span>
-                    <span className="text-xs font-mono-nums text-blue-700 dark:text-blue-300">
-                      {latestInsight.dateKey}
-                    </span>
-                  </div>
-
-                  <div className="flex items-baseline gap-4">
-                    <div>
-                      <span className="text-xl font-bold font-mono-nums text-blue-700 dark:text-blue-300">
-                        {latestInsight.recommendedMinutes}분
-                      </span>
-                      <span className="text-xs text-slate-600 dark:text-slate-400 ml-1">학습</span>
-                    </div>
-                    <div>
-                      <span className="text-xl font-bold font-mono-nums text-blue-700 dark:text-blue-300">
-                        {latestInsight.recommendedBlanks}개
-                      </span>
-                      <span className="text-xs text-slate-600 dark:text-slate-400 ml-1">빈칸</span>
-                    </div>
-                  </div>
-
+              <div className="py-3 flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="text-sm font-medium text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
+                    {missionSummary.receiveCount > 0 && (
+                      <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                    )}
+                    질문하고 답변받기
+                  </p>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 tabular-nums mt-0.5">
+                    +5코인 · 달성 {missionSummary.receiveCount}회
+                  </p>
+                </div>
+                {missionSummary.unclaimedAnsweredQuestion && onClaimQnaReward ? (
                   <button
                     type="button"
-                    onClick={() =>
-                      void onUpdateGoals(
-                        latestInsight.recommendedMinutes,
-                        latestInsight.recommendedBlanks
-                      )
-                    }
-                    className="w-full rounded-xl bg-blue-600 hover:bg-blue-700 text-white py-2 text-xs font-semibold transition-colors min-h-[38px]"
+                    disabled={claimingQId === missionSummary.unclaimedAnsweredQuestion.id}
+                    onClick={async () => {
+                      const qid = missionSummary.unclaimedAnsweredQuestion?.id;
+                      if (!qid) return;
+                      setClaimingQId(qid);
+                      try {
+                        await onClaimQnaReward(qid);
+                      } finally {
+                        setClaimingQId(null);
+                      }
+                    }}
+                    className="rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white px-3 py-1.5 text-xs font-semibold shrink-0 whitespace-nowrap"
                   >
-                    이 추천 목표를 오늘 루틴에 적용하기
+                    보상 받기 (+5)
                   </button>
-                </div>
-
-                <div className="space-y-2 pt-1">
-                  <h3 className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                    잘하고 있는 점
-                  </h3>
-                  <ul className="space-y-1.5">
-                    {latestInsight.strengths.map((s, idx) => (
-                      <li key={idx} className="flex items-start gap-2 text-xs text-slate-600 dark:text-slate-300">
-                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0 mt-0.5" />
-                        <span>{s}</span>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-
-                <div className="space-y-2">
-                  <h3 className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                    집중 보완 포인트
-                  </h3>
-                  <ul className="space-y-1.5">
-                    {latestInsight.focusAreas.map((f, idx) => (
-                      <li key={idx} className="flex items-start gap-2 text-xs text-slate-600 dark:text-slate-300">
-                        <ArrowRight className="w-3.5 h-3.5 text-blue-600 shrink-0 mt-0.5" />
-                        <span>{f}</span>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-
-                <div className="rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 p-3.5 text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-                  <strong className="text-slate-800 dark:text-slate-100">루틴 지속 팁: </strong>
-                  {latestInsight.routineTip}
-                </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={onGoQna}
+                    className="rounded-lg border border-slate-200 dark:border-slate-700 px-3 py-1.5 text-xs font-semibold text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/40 shrink-0 whitespace-nowrap"
+                  >
+                    질문하기
+                  </button>
+                )}
               </div>
-            ) : (
-              <div className="rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 p-5 text-center space-y-2">
-                <p className="text-sm font-medium text-slate-700 dark:text-slate-200">
-                  아직 생성된 맞춤 피드백이 없습니다.
-                </p>
-                <p className="text-xs text-slate-500 dark:text-slate-400">
-                  아래 버튼을 누르면 현재까지의 공부 기록을 분석해 나만의 일일 학습 목표를 설계해 드립니다.
-                </p>
+
+              <div className="py-3 flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="text-sm font-medium text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
+                    {missionSummary.answerCount > 0 && (
+                      <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                    )}
+                    다른 사람 질문에 답변하기
+                  </p>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 tabular-nums mt-0.5">
+                    +5코인 · 달성 {missionSummary.answerCount}회
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={onGoQna}
+                  className="rounded-lg border border-slate-200 dark:border-slate-700 px-3 py-1.5 text-xs font-semibold text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/40 shrink-0 whitespace-nowrap"
+                >
+                  답변하기
+                </button>
+              </div>
+
+              <div className="py-3 flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="text-sm font-medium text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
+                    {missionSummary.studyCount > 0 && (
+                      <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                    )}
+                    테스트 · 오답 복습 완료하기
+                  </p>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 tabular-nums mt-0.5">
+                    +5코인 · 달성 {missionSummary.studyCount}회
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={onGoWrongNotes}
+                  className="rounded-lg border border-slate-200 dark:border-slate-700 px-3 py-1.5 text-xs font-semibold text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/40 shrink-0 whitespace-nowrap"
+                >
+                  복습하기
+                </button>
+              </div>
+            </div>
+
+            {coinTransactions.length > 0 && (
+              <div className="pt-2 border-t border-slate-100 dark:border-slate-800 space-y-2">
+                <h3 className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                  최근 코인 내역
+                </h3>
+                <div className="space-y-1.5">
+                  {coinTransactions.slice(0, 4).map((tx) => (
+                    <div
+                      key={tx.id}
+                      className="flex items-center justify-between gap-2 text-xs text-slate-600 dark:text-slate-300"
+                    >
+                      <span className="truncate">{tx.description}</span>
+                      <span
+                        className={`font-mono-nums font-semibold shrink-0 ${
+                          tx.amount >= 0
+                            ? 'text-emerald-600 dark:text-emerald-400'
+                            : 'text-amber-600 dark:text-amber-400'
+                        }`}
+                      >
+                        {tx.amount > 0 ? `+${tx.amount}` : tx.amount}
+                      </span>
+                    </div>
+                  ))}
+                </div>
               </div>
             )}
-
-            <button
-              type="button"
-              disabled={loadingAi || aiDisabled}
-              onClick={() => void handleGenerateAiFeedback()}
-              className="w-full inline-flex items-center justify-center gap-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 disabled:opacity-50 py-3 px-4 text-sm font-semibold text-slate-900 dark:text-slate-100 transition-colors min-h-[44px]"
-            >
-              {loadingAi ? (
-                <>
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                  학습 데이터 분석 중...
-                </>
-              ) : (
-                <>
-                  <Sparkles className="w-4 h-4 text-blue-600" />
-                  {aiDisabled
-                    ? 'AI 분석 기능 점검 중'
-                    : latestInsight
-                    ? '최신 기록으로 AI 분석 업데이트'
-                    : 'AI 학습 분석 & 목표 추천받기'}
-                </>
-              )}
-            </button>
           </div>
 
           {/* Quick Resume Recent Tests */}

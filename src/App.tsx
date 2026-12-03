@@ -1,5 +1,16 @@
 import { useEffect, useState } from 'react';
-import { CheckCircle2, LogOut, MailCheck, RefreshCw, ShieldCheck, Wrench } from 'lucide-react';
+import {
+  Ban,
+  CheckCircle2,
+  Coins,
+  LogOut,
+  MailCheck,
+  RefreshCw,
+  ShieldAlert,
+  ShieldCheck,
+  Wrench,
+  X,
+} from 'lucide-react';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { useSyncedStudyData } from './hooks/useSyncedStudyData';
 import type { AppView, BlankTest, CommunityPost } from './types';
@@ -19,6 +30,7 @@ import { ShareModal } from './components/ShareModal';
 import { SharedTestViewer } from './components/SharedTestViewer';
 import { AdminView } from './components/AdminView';
 import { TestEditorModal } from './components/TestEditorModal';
+import { TutorialModal } from './components/TutorialModal';
 
 function MainAppShell() {
   const {
@@ -26,24 +38,30 @@ function MainAppShell() {
     authReady,
     emailVerified,
     profile,
+    userAccount,
+    accountReady,
     isAdmin,
     isPrimaryAdmin,
     resendVerificationEmail,
     refreshVerificationStatus,
     signOutUser,
     updateDailyGoals,
+    completeTutorial,
   } = useAuth();
   const {
     tests,
     wrongNotes,
     studyLogs,
-    latestInsight,
     communityPosts,
     allCommunityPosts,
     qnaQuestions,
     allQnaQuestions,
     qnaAnswers,
     allQnaAnswers,
+    coinTransactions,
+    allUserAccounts,
+    lastRewardNotice,
+    dismissRewardNotice,
     maintenanceConfig,
     adminRoles,
     loading,
@@ -61,7 +79,6 @@ function MainAppShell() {
     publishToCommunity,
     unpublishFromCommunity,
     forkCommunityPost,
-    saveAiInsight,
     saveMaintenanceConfig,
     adminUpdateCommunityPost,
     adminDeleteCommunityPost,
@@ -74,6 +91,10 @@ function MainAppShell() {
     deleteQnaQuestion,
     createQnaAnswer,
     deleteQnaAnswer,
+    awardMissionCoins,
+    spendAiCoins,
+    adminUpdateUserAccount,
+    adminLookupUserAccount,
   } = useSyncedStudyData();
 
   const [activeView, setActiveView] = useState<AppView>('dashboard');
@@ -83,6 +104,8 @@ function MainAppShell() {
   const [studyMode, setStudyMode] = useState<'memorize' | 'test'>('memorize');
   const [shareTargetTest, setShareTargetTest] = useState<BlankTest | null>(null);
   const [editingFullTest, setEditingFullTest] = useState<BlankTest | null>(null);
+  const [tutorialOpen, setTutorialOpen] = useState(false);
+  const [tutorialPromptedUid, setTutorialPromptedUid] = useState<string | null>(null);
   const [shareIdParam, setShareIdParam] = useState<string | null>(() => {
     if (typeof window === 'undefined') return null;
     return new URLSearchParams(window.location.search).get('share');
@@ -106,6 +129,26 @@ function MainAppShell() {
       localStorage.setItem('blanknote_theme', 'light');
     }
   }, [isDark]);
+
+  // Auto-open tutorial once for newly signed-up / first-time users
+  useEffect(() => {
+    if (!user || !emailVerified || !accountReady || !userAccount) return;
+    if (tutorialPromptedUid === user.uid) return;
+    setTutorialPromptedUid(user.uid);
+    const localDone = localStorage.getItem(`blanknote_tutorial_done_${user.uid}`) === '1';
+    if (!userAccount.tutorialCompleted && !localDone) {
+      setTutorialOpen(true);
+    }
+  }, [user, emailVerified, accountReady, userAccount, tutorialPromptedUid]);
+
+  // Auto-dismiss coin reward toast
+  useEffect(() => {
+    if (!lastRewardNotice) return;
+    const timer = window.setTimeout(() => {
+      dismissRewardNotice();
+    }, 4500);
+    return () => window.clearTimeout(timer);
+  }, [lastRewardNotice, dismissRewardNotice]);
 
   const clearShareUrl = () => {
     setShareIdParam(null);
@@ -283,6 +326,36 @@ function MainAppShell() {
     );
   }
 
+  // Suspended account lock blocks non-admin users
+  if (!isAdmin && userAccount?.accountStatus === 'suspended') {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-slate-50 dark:bg-slate-950 p-6">
+        <div className="max-w-md w-full rounded-2xl border border-red-200 dark:border-red-900 bg-white dark:bg-slate-900 p-8 text-center space-y-5 shadow-sm">
+          <div className="mx-auto w-14 h-14 rounded-2xl bg-red-100 dark:bg-red-950/60 text-red-600 dark:text-red-400 flex items-center justify-center">
+            <Ban className="w-7 h-7" />
+          </div>
+          <div className="space-y-2">
+            <h1 className="text-xl font-bold text-slate-900 dark:text-slate-100">
+              계정 이용 정지 안내
+            </h1>
+            <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+              관리자에 의해 현재 계정의 서비스 이용이 정지되었습니다. 문의 사항이 있다면 관리자에게 연락해 주세요.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => void signOutUser()}
+            className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 px-4 py-2.5 text-sm font-semibold text-slate-700 dark:text-slate-200 min-h-[44px]"
+          >
+            <LogOut className="w-4 h-4" />
+            로그아웃
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  const isRestrictedUser = !isAdmin && userAccount?.accountStatus === 'restricted';
   const activeTest = tests.find((t) => t.id === selectedTestId) || null;
   const activeWrongCount = wrongNotes.filter((n) => n.status === 'active').length;
   const hasAnyMaintenanceFlag =
@@ -306,6 +379,11 @@ function MainAppShell() {
     setActiveView('study');
   };
 
+  const handleFinishTutorial = async () => {
+    localStorage.setItem(`blanknote_tutorial_done_${user.uid}`, '1');
+    await completeTutorial();
+  };
+
   const navActiveView: AppView =
     activeView === 'study'
       ? previewCommunityPost
@@ -324,6 +402,9 @@ function MainAppShell() {
         isDark={isDark}
         onToggleTheme={() => setIsDark((d) => !d)}
         isAdmin={isAdmin}
+        coins={userAccount?.coins ?? 0}
+        accountStatus={userAccount?.accountStatus ?? 'active'}
+        onOpenTutorial={() => setTutorialOpen(true)}
       />
 
       <main className="flex-1 w-full px-4 sm:px-6 pt-6 pb-24 md:pb-12">
@@ -347,23 +428,39 @@ function MainAppShell() {
           </div>
         )}
 
+        {isRestrictedUser && (
+          <div className="max-w-7xl mx-auto mb-5 rounded-xl border border-amber-200 dark:border-amber-900 bg-amber-50 dark:bg-amber-950/35 px-4 py-2.5 flex items-center gap-2 text-xs text-amber-900 dark:text-amber-200">
+            <ShieldAlert className="w-4 h-4 shrink-0" />
+            <span>
+              현재 계정은 관리자에 의해 기능 제한 상태입니다 (커뮤니티 글 작성 및 AI 문제 출제가 제한되며, 개인 학습·무료 만들기는 이용 가능합니다).
+            </span>
+          </div>
+        )}
+
         {activeView === 'dashboard' && (
           <DashboardView
             profile={profile}
+            userAccount={userAccount}
+            isAdmin={isAdmin}
             tests={tests}
             wrongNotes={wrongNotes}
             studyLogs={studyLogs}
-            latestInsight={latestInsight}
-            aiDisabled={!isAdmin && maintenanceConfig.disableAiQuiz}
-            maintenanceMessage={maintenanceConfig.maintenanceMessage}
-            onSaveInsight={saveAiInsight}
+            coinTransactions={coinTransactions}
+            qnaQuestions={qnaQuestions}
+            qnaAnswers={qnaAnswers}
+            currentUserId={user.uid}
             onUpdateGoals={updateDailyGoals}
+            onOpenTutorial={() => setTutorialOpen(true)}
+            onClaimQnaReward={async (qId) => {
+              await awardMissionCoins('receive_qna_answer', qId, '질문하고 답변받기 미션 완료');
+            }}
             onGoCreate={() => setActiveView('create')}
             onGoQna={() => {
               setPreviewCommunityPost(null);
               setCommunityTab('qna');
               setActiveView('community');
             }}
+            onGoWrongNotes={() => setActiveView('wrong-notes')}
             onStartStudy={handleStartStudy}
           />
         )}
@@ -371,11 +468,23 @@ function MainAppShell() {
         {activeView === 'create' && (
           <BatchUploadStudio
             wrongNotes={wrongNotes}
+            userCoins={userAccount?.coins ?? 0}
+            isAdmin={isAdmin}
+            isRestricted={isRestrictedUser}
             aiDisabled={!isAdmin && maintenanceConfig.disableAiQuiz}
             localDisabled={!isAdmin && maintenanceConfig.disableLocalCreate}
             maintenanceMessage={maintenanceConfig.maintenanceMessage}
+            onSpendAiCoins={spendAiCoins}
             onSaveTest={saveNewTest}
+            onAfterCreateTest={async (saved) => {
+              await awardMissionCoins(
+                'create_test',
+                saved.id,
+                `빈칸 테스트 만들기 (${saved.title})`
+              );
+            }}
             onStartStudy={handleStartStudy}
+            onGoMissions={() => setActiveView('dashboard')}
           />
         )}
 
@@ -408,9 +517,16 @@ function MainAppShell() {
             onToggleStatus={toggleWrongNoteStatus}
             onDeleteNote={deleteWrongNote}
             onSaveGeneratedTest={saveNewTest}
+            onAfterCreateTest={async (saved) => {
+              await awardMissionCoins(
+                'create_test',
+                saved.id,
+                `오답 복습 테스트 만들기 (${saved.title})`
+              );
+            }}
             onStartStudy={handleStartStudy}
             onRecordReviewSession={async ({ durationSeconds, totalBlanks, correctCount }) => {
-              await recordStudySession({
+              const logId = await recordStudySession({
                 testId: 'wrong_review_session',
                 testTitle: '오답 집중 복습',
                 subject: '오답 노트',
@@ -420,6 +536,9 @@ function MainAppShell() {
                 correctCount,
                 accuracy: totalBlanks > 0 ? Math.round((correctCount / totalBlanks) * 100) : 0,
               });
+              if (logId && totalBlanks >= 1) {
+                await awardMissionCoins('complete_study', logId, '오답 집중 복습 완료 미션');
+              }
             }}
           />
         )}
@@ -461,10 +580,20 @@ function MainAppShell() {
               onRequestPublishTest={(t) => setShareTargetTest(t)}
               onUnpublishPost={unpublishFromCommunity}
               onGoCreate={() => setActiveView('create')}
-              onCreateQnaQuestion={createQnaQuestion}
+              onCreateQnaQuestion={async (params) => {
+                if (isRestrictedUser) {
+                  throw new Error('기능이 제한된 계정은 질문 작성을 이용할 수 없습니다.');
+                }
+                return createQnaQuestion(params);
+              }}
               onResolveQnaQuestion={resolveQnaQuestion}
               onDeleteQnaQuestion={deleteQnaQuestion}
-              onCreateQnaAnswer={createQnaAnswer}
+              onCreateQnaAnswer={async (params) => {
+                if (isRestrictedUser) {
+                  throw new Error('기능이 제한된 계정은 답변 작성을 이용할 수 없습니다.');
+                }
+                return createQnaAnswer(params);
+              }}
               onDeleteQnaAnswer={deleteQnaAnswer}
             />
           ))}
@@ -482,12 +611,14 @@ function MainAppShell() {
 
         {activeView === 'admin' && isAdmin && (
           <AdminView
+            currentUserId={user.uid}
             isPrimaryAdmin={isPrimaryAdmin}
             adminEmail={user.email || ''}
             maintenanceConfig={maintenanceConfig}
             allPosts={isPrimaryAdmin ? allCommunityPosts : communityPosts}
             allQnaQuestions={isPrimaryAdmin ? allQnaQuestions : qnaQuestions}
             allQnaAnswers={isPrimaryAdmin ? allQnaAnswers : qnaAnswers}
+            allUserAccounts={allUserAccounts}
             adminRoles={adminRoles}
             onSaveMaintenance={saveMaintenanceConfig}
             onUpdatePost={adminUpdateCommunityPost}
@@ -498,6 +629,8 @@ function MainAppShell() {
             onDeleteQnaQuestion={deleteQnaQuestion}
             onCreateQnaAnswer={createQnaAnswer}
             onDeleteQnaAnswer={deleteQnaAnswer}
+            onUpdateUserAccount={adminUpdateUserAccount}
+            onLookupUserAccount={adminLookupUserAccount}
             onGrantAdmin={grantAdminRole}
             onRevokeAdmin={revokeAdminRole}
           />
@@ -567,7 +700,7 @@ function MainAppShell() {
                 wrongEntries,
               }) => {
                 await recordTestAttemptStats(test, score);
-                await recordStudySession({
+                const logId = await recordStudySession({
                   testId: test.id,
                   testTitle: test.title,
                   subject: test.subject,
@@ -579,6 +712,13 @@ function MainAppShell() {
                 });
                 if (wrongEntries.length > 0) {
                   await upsertWrongNotes(wrongEntries);
+                }
+                if (logId && totalBlanks >= 1) {
+                  await awardMissionCoins(
+                    'complete_study',
+                    logId,
+                    `테스트 완료 (${test.title})`
+                  );
                 }
               }}
               onRecordMemorizeSession={async ({ test, durationSeconds, revealedCount }) => {
@@ -611,6 +751,33 @@ function MainAppShell() {
 
       <OfflineIndicator />
 
+      {lastRewardNotice && (
+        <div
+          role="status"
+          className="fixed bottom-20 md:bottom-6 right-4 sm:right-6 z-40 max-w-sm rounded-2xl border border-emerald-200 dark:border-emerald-800 bg-white dark:bg-slate-900 shadow-xl px-4 py-3 flex items-center gap-3"
+        >
+          <div className="w-9 h-9 rounded-xl bg-amber-50 dark:bg-amber-950/50 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
+            <Coins className="w-5 h-5" />
+          </div>
+          <div className="min-w-0 flex-1">
+            <p className="text-xs font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">
+              미션 달성 · +{lastRewardNotice.amount}코인 적립
+            </p>
+            <p className="text-xs text-slate-600 dark:text-slate-300 truncate mt-0.5">
+              {lastRewardNotice.message}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={dismissRewardNotice}
+            aria-label="알림 닫기"
+            className="p-1 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
       <ShareModal
         test={shareTargetTest}
         existingPost={
@@ -620,8 +787,12 @@ function MainAppShell() {
               ) || null
             : null
         }
-        communityDisabled={!isAdmin && maintenanceConfig.disableCommunity}
-        maintenanceMessage={maintenanceConfig.maintenanceMessage}
+        communityDisabled={(!isAdmin && maintenanceConfig.disableCommunity) || isRestrictedUser}
+        maintenanceMessage={
+          isRestrictedUser
+            ? '현재 계정은 관리자에 의해 커뮤니티 게시가 제한된 상태입니다.'
+            : maintenanceConfig.maintenanceMessage
+        }
         onClose={() => setShareTargetTest(null)}
         onPublishToCommunity={publishToCommunity}
         onUnpublishFromCommunity={unpublishFromCommunity}
@@ -638,6 +809,13 @@ function MainAppShell() {
         onSave={async (testId, updates) => {
           await updateTestContent(testId, updates);
         }}
+      />
+
+      <TutorialModal
+        open={tutorialOpen}
+        isAdmin={isAdmin}
+        onClose={() => setTutorialOpen(false)}
+        onComplete={handleFinishTutorial}
       />
     </div>
   );

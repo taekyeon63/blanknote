@@ -398,7 +398,7 @@ export const StudyWorkspace: React.FC<StudyWorkspaceProps> = ({
                   }`}
                 >
                   <HelpCircle className="w-3.5 h-3.5" />
-                  초성 힌트 {showChosung ? '켜짐' : '꺼짐'}
+                  초성 힌트 {showChosung ? 'ON' : 'OFF'}
                 </button>
               )}
               <button
@@ -425,8 +425,8 @@ export const StudyWorkspace: React.FC<StudyWorkspaceProps> = ({
             )}
           </div>
         ) : (
-          (hasBlankItems || submitted) && (
-            <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-slate-100 dark:border-slate-800">
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-slate-100 dark:border-slate-800">
+            <div className="flex flex-wrap items-center gap-2">
               {hasBlankItems ? (
                 <div className="flex items-center gap-1 p-1 rounded-lg bg-slate-100 dark:bg-slate-800">
                   <button
@@ -460,18 +460,34 @@ export const StudyWorkspace: React.FC<StudyWorkspaceProps> = ({
                 </span>
               )}
 
-              {submitted && (
-                <button
-                  type="button"
-                  onClick={handleResetTest}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 px-3.5 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
-                >
-                  <RotateCcw className="w-3.5 h-3.5" />
-                  다시 풀기
-                </button>
-              )}
+              {(hasBlankItems || test.items.some((it) => it.questionType === 'short_answer')) &&
+                questionFormat === 'typing' && (
+                  <button
+                    type="button"
+                    onClick={() => setShowChosung((v) => !v)}
+                    className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium min-h-[36px] transition-colors whitespace-nowrap ${
+                      showChosung
+                        ? 'border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300'
+                        : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    <HelpCircle className="w-3.5 h-3.5" />
+                    초성 힌트 {showChosung ? 'ON' : 'OFF'}
+                  </button>
+                )}
             </div>
-          )
+
+            {submitted && (
+              <button
+                type="button"
+                onClick={handleResetTest}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 px-3.5 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                다시 풀기
+              </button>
+            )}
+          </div>
         )}
       </div>
 
@@ -702,8 +718,8 @@ export const StudyWorkspace: React.FC<StudyWorkspaceProps> = ({
                             setAnswersMap((prev) => ({ ...prev, [key]: e.target.value }))
                           }
                           placeholder={
-                            firstBlank.hint
-                              ? `정답 입력 (힌트: ${firstBlank.hint})`
+                            showChosung
+                              ? `정답 입력 (초성·힌트: ${firstBlank.hint || getChosungHint(firstBlank.answer)})`
                               : '정답 또는 핵심 서술어를 입력하세요'
                           }
                           className={`w-full rounded-xl border px-4 py-3 text-sm font-medium focus:outline-none focus:ring-2 transition-colors ${
@@ -797,7 +813,11 @@ export const StudyWorkspace: React.FC<StudyWorkspaceProps> = ({
                           onChange={(e) =>
                             setAnswersMap((prev) => ({ ...prev, [key]: e.target.value }))
                           }
-                          placeholder={blank.hint ? `힌트: ${blank.hint}` : '정답 입력'}
+                          placeholder={
+                            showChosung
+                              ? `힌트: ${blank.hint || getChosungHint(blank.answer)}`
+                              : '정답 입력'
+                          }
                           style={{
                             width: `${Math.max(110, Math.min(240, blank.answer.length * 16 + 44))}px`,
                           }}
@@ -897,7 +917,9 @@ export const StudyWorkspace: React.FC<StudyWorkspaceProps> = ({
                       return (
                         <div key={key} className="flex items-center gap-2">
                           <span>
-                            #{b.index + 1} 힌트: {b.hint || '없음'}
+                            {showChosung
+                              ? `#${b.index + 1} 힌트: ${b.hint || getChosungHint(b.answer)}`
+                              : `#${b.index + 1} (${b.answer.length}자)`}
                           </span>
                           {onAddManualWrongNote && (
                             <button

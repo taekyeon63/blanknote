@@ -26,7 +26,6 @@ export const AuthLanding: React.FC = () => {
     signInWithEmail,
     signUpWithEmail,
     sendPasswordReset,
-    signInWithGoogle,
     signingIn,
     authError,
     clearAuthError,
@@ -399,24 +398,6 @@ export const AuthLanding: React.FC = () => {
                   )}
                 </button>
               </form>
-
-              <div className="relative py-1">
-                <div className="absolute inset-0 flex items-center" aria-hidden="true">
-                  <div className="w-full border-t border-slate-200 dark:border-slate-800" />
-                </div>
-                <div className="relative flex justify-center text-[11px]">
-                  <span className="bg-white dark:bg-slate-900 px-2.5 text-slate-400">또는</span>
-                </div>
-              </div>
-
-              <button
-                type="button"
-                onClick={() => void signInWithGoogle()}
-                disabled={signingIn}
-                className="w-full inline-flex items-center justify-center gap-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-60 text-slate-700 dark:text-slate-200 py-2.5 px-4 text-xs font-medium transition-colors min-h-[42px]"
-              >
-                기존 Google 계정으로 계속하기
-              </button>
             </div>
           </div>
         </section>

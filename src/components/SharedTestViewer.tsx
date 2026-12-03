@@ -19,7 +19,7 @@ export const SharedTestViewer: React.FC<SharedTestViewerProps> = ({
   onForkSharedTest,
   onOpenForkedTest,
 }) => {
-  const { user, signInWithGoogle, signingIn } = useAuth();
+  const { user } = useAuth();
   const [sharedTest, setSharedTest] = useState<SharedTest | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -93,7 +93,7 @@ export const SharedTestViewer: React.FC<SharedTestViewerProps> = ({
 
   const handleFork = async () => {
     if (!user) {
-      await signInWithGoogle();
+      onExitShare();
       return;
     }
     const forked = await onForkSharedTest(sharedTest);
@@ -119,11 +119,10 @@ export const SharedTestViewer: React.FC<SharedTestViewerProps> = ({
         <button
           type="button"
           onClick={() => void handleFork()}
-          disabled={signingIn}
           className="inline-flex items-center gap-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white px-3.5 py-2 text-xs font-semibold whitespace-nowrap"
         >
           <BookmarkPlus className="w-3.5 h-3.5" />
-          {user ? '내 보관함에 복사' : '로그인 후 내 보관함에 저장'}
+          {user ? '내 보관함에 복사' : '로그인하고 내 보관함에 저장'}
         </button>
       </header>
 

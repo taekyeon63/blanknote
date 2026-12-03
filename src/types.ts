@@ -161,6 +161,41 @@ export interface AiInsight {
   updatedAt?: unknown;
 }
 
+export type AccountStatus = 'active' | 'restricted' | 'suspended';
+
+export interface UserAccount {
+  id: string;
+  ownerId: string;
+  displayName: string;
+  email: string;
+  coins: number;
+  accountStatus: AccountStatus;
+  tutorialCompleted: boolean;
+  lastTxId?: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export type MissionKey =
+  | 'create_test'
+  | 'answer_qna'
+  | 'receive_qna_answer'
+  | 'complete_study';
+
+export type CoinTransactionType = 'mission' | 'ai_spend' | 'admin_adjust';
+
+export interface CoinTransaction {
+  id: string;
+  ownerId: string;
+  actorId: string;
+  type: CoinTransactionType;
+  missionKey: MissionKey | 'ai_quiz' | 'admin_adjust';
+  refId: string;
+  amount: number;
+  description: string;
+  createdAt?: unknown;
+}
+
 export interface UserProfile {
   ownerId: string;
   displayName: string;
@@ -190,4 +225,5 @@ export type AppView =
   | 'admin';
 
 export type QuizDifficulty = 'easy' | 'medium' | 'hard' | 'extreme';
+
 

@@ -160,7 +160,7 @@ export const TestLibraryView: React.FC<TestLibraryViewProps> = ({
               아직 저장된 빈칸 테스트가 없습니다
             </h2>
             <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
-              교과서나 학습지 사진을 올리면 AI가 빈칸 문제를 만들어 바로 이곳에 저장합니다.
+              교과서나 학습지 사진을 올리거나 본문을 입력하면 빈칸 문제를 만들어 바로 이곳에 저장합니다.
               저장된 노트는 스마트폰과 PC 어디서나 즉시 열어볼 수 있습니다.
             </p>
             <div>

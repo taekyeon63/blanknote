@@ -4,9 +4,11 @@ import {
   ArrowUp,
   Camera,
   Check,
+  Coins,
   FileText,
   ImagePlus,
   Loader2,
+  Lock,
   MousePointerClick,
   Plus,
   ScanText,
@@ -28,6 +30,9 @@ import { formatUiError, postJsonWithRetry } from '../utils/apiClient';
 import {
   attachLocalDistractorOptions,
   generateLocalBlankItems,
+  generateLocalExamItems,
+  generateLocalWrongNotesQuiz,
+  inferTitleAndSubjectFromText,
   recognizeImagesLocally,
 } from '../utils/localBlankGenerator';
 import {
@@ -38,16 +43,22 @@ import {
 
 interface BatchUploadStudioProps {
   wrongNotes: WrongNote[];
+  userCoins: number;
+  isAdmin?: boolean;
+  isRestricted?: boolean;
   aiDisabled?: boolean;
   localDisabled?: boolean;
   maintenanceMessage?: string;
+  onSpendAiCoins: (description: string) => Promise<boolean>;
   onSaveTest: (params: {
     title: string;
     subject: string;
     sourcePageCount: number;
     items: BlankItem[];
   }) => Promise<BlankTest>;
+  onAfterCreateTest?: (test: BlankTest) => Promise<void>;
   onStartStudy: (test: BlankTest, mode: 'memorize' | 'test') => void;
+  onGoMissions?: () => void;
 }
 
 const BLANK_DIFFICULTY_OPTIONS: Array<{
@@ -133,22 +144,30 @@ const EXAM_FORMAT_OPTIONS: Array<{ id: ExamFormatPreset; label: string }> = [
 
 export const BatchUploadStudio: React.FC<BatchUploadStudioProps> = ({
   wrongNotes,
+  userCoins,
+  isAdmin = false,
+  isRestricted = false,
   aiDisabled = false,
   localDisabled = false,
   maintenanceMessage,
+  onSpendAiCoins,
   onSaveTest,
+  onAfterCreateTest,
   onStartStudy,
+  onGoMissions,
 }) => {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const cameraInputRef = useRef<HTMLInputElement>(null);
   const localOcrInputRef = useRef<HTMLInputElement>(null);
 
-  const [sourceMode, setSourceMode] = useState<'photo' | 'wrong' | 'local'>(() =>
-    aiDisabled && !localDisabled ? 'local' : 'photo'
-  );
+  const [sourceMode, setSourceMode] = useState<'ai' | 'photo' | 'wrong' | 'local'>(() => {
+    if (!aiDisabled && !isRestricted && (isAdmin || userCoins >= 10)) return 'ai';
+    return localDisabled ? 'photo' : 'photo';
+  });
   const [quizStyle, setQuizStyle] = useState<QuizStyle>('blank');
   const [examFormat, setExamFormat] = useState<ExamFormatPreset>('mixed');
   const [images, setImages] = useState<CompressedImageResult[]>([]);
+  const [aiSourceText, setAiSourceText] = useState('');
   const [localSourceText, setLocalSourceText] = useState('');
   const [isRunningOcr, setIsRunningOcr] = useState(false);
   const [ocrProgress, setOcrProgress] = useState<{ label: string; percent: number } | null>(null);
@@ -173,8 +192,8 @@ export const BatchUploadStudio: React.FC<BatchUploadStudioProps> = ({
   const [generatedSourcePages, setGeneratedSourcePages] = useState(0);
 
   useEffect(() => {
-    if (aiDisabled && !localDisabled && sourceMode !== 'local') {
-      setSourceMode('local');
+    if (aiDisabled && sourceMode === 'ai') {
+      setSourceMode(localDisabled ? 'photo' : 'local');
     }
   }, [aiDisabled, localDisabled, sourceMode]);
 
@@ -228,9 +247,8 @@ export const BatchUploadStudio: React.FC<BatchUploadStudioProps> = ({
         return;
       }
 
-      const targetTotal = images.length + selected.length;
-      const maxEdge = targetTotal > 6 ? 1100 : 1280;
-      const quality = targetTotal > 6 ? 0.72 : 0.78;
+      const maxEdge = 1400;
+      const quality = 0.85;
 
       const settled = await Promise.allSettled(
         selected.map((f) => compressStudyImage(f, maxEdge, quality))
@@ -376,26 +394,29 @@ export const BatchUploadStudio: React.FC<BatchUploadStudioProps> = ({
 
       setIsGenerating(true);
       try {
-        const items = generateLocalBlankItems(localSourceText, difficulty);
+        const items =
+          quizStyle === 'exam'
+            ? generateLocalExamItems(localSourceText, difficulty, examFormat)
+            : generateLocalBlankItems(localSourceText, difficulty);
         if (items.length === 0) {
           setError(
-            '빈칸으로 만들 수 있는 문장을 찾지 못했습니다. 최소 6글자 이상의 문장을 입력하거나 [정답]처럼 대괄호로 직접 표시해 주세요.'
+            '문항으로 만들 수 있는 문장을 찾지 못했습니다. 최소 6글자 이상의 문장을 입력하거나 [정답]처럼 대괄호로 직접 표시해 주세요.'
           );
           return;
         }
-        const firstLine = localSourceText
-          .split('\n')
-          .map((l) => l.replace(/[\[\]]/g, '').trim())
-          .find((l) => l.length >= 2);
-        setTitle(
-          title.trim() ||
-            (firstLine ? `${firstLine.slice(0, 26)}${firstLine.length > 26 ? '…' : ''}` : '직접 만든 빈칸 노트')
+        const inferred = inferTitleAndSubjectFromText(
+          localSourceText,
+          quizStyle === 'exam' ? '직접 만든 실전 테스트' : '직접 만든 빈칸 노트',
+          '직접 제작'
         );
-        setSubject(subject.trim() || '직접 제작');
+        setTitle(title.trim() || inferred.title);
+        setSubject(subject.trim() || inferred.subject);
         setGeneratedSourcePages(0);
         setDraftItems(items);
         setNotice(
-          `총 ${items.length}개 문항을 생성했습니다. 아래에서 단어를 클릭해 빈칸 위치를 자유롭게 옮기거나 추가할 수 있습니다.`
+          quizStyle === 'exam'
+            ? `총 ${items.length}개 실전 시험 문항을 생성했습니다. 내용을 확인·수정한 뒤 저장해 보세요.`
+            : `총 ${items.length}개 문항을 생성했습니다. 아래에서 단어를 클릭해 빈칸 위치를 자유롭게 옮기거나 추가할 수 있습니다.`
         );
       } finally {
         setIsGenerating(false);
@@ -403,8 +424,139 @@ export const BatchUploadStudio: React.FC<BatchUploadStudioProps> = ({
       return;
     }
 
-    if (aiDisabled) {
-      setError("현재 관리자가 AI 문제 생성 기능을 점검 중입니다. '직접·텍스트로 만들기' 모드를 이용해 주세요.");
+    if (sourceMode === 'ai') {
+      if (aiDisabled) {
+        setError(
+          maintenanceMessage ||
+            '현재 관리자가 AI 빈칸 테스트 출제 기능을 점검 중입니다. 무료 사진/직접 모드를 이용해 주세요.'
+        );
+        return;
+      }
+      if (!isAdmin && isRestricted) {
+        setError('현재 계정은 AI 출제 이용이 제한된 상태입니다. 무료 모드를 이용해 주세요.');
+        return;
+      }
+      if (!isAdmin && userCoins < 10) {
+        setError(
+          `AI 빈칸 테스트 출제에는 10코인이 필요합니다 (현재 보유 ${userCoins}코인). 미션을 완료해 코인을 모으거나 무료 사진·직접 모드를 이용해 주세요.`
+        );
+        return;
+      }
+      const cleanAiText = aiSourceText.trim();
+      if (images.length === 0 && cleanAiText.length < 10) {
+        setError('AI로 출제하려면 사진을 1장 이상 올리거나 학습 본문 텍스트를 10자 이상 입력해 주세요.');
+        return;
+      }
+
+      setIsGenerating(true);
+      setGenerationProgress(
+        images.length > 0
+          ? `AI가 사진 ${images.length}장을 분석하여 문항을 출제하는 중...`
+          : 'AI가 입력한 본문을 분석하여 문항을 출제하는 중...'
+      );
+
+      try {
+        const aggregatedItems: BlankItem[] = [];
+        let suggestedTitle = title.trim();
+        let suggestedSubject = subject.trim();
+
+        if (images.length > 0) {
+          const BATCH_SIZE = 3;
+          const totalBatches = Math.ceil(images.length / BATCH_SIZE);
+          for (let b = 0; b < totalBatches; b++) {
+            const chunk = images.slice(b * BATCH_SIZE, (b + 1) * BATCH_SIZE);
+            setGenerationProgress(
+              totalBatches > 1
+                ? `AI 문항 출제 중 (${b + 1}/${totalBatches} 묶음)...`
+                : 'AI가 핵심 문항과 빈칸을 출제하는 중...'
+            );
+            const res = await postJsonWithRetry<{
+              title?: string;
+              subject?: string;
+              items?: BlankItem[];
+            }>('/api/generate-quiz', {
+              images: chunk.map((img) => ({ data: img.data, mimeType: img.mimeType })),
+              sourceText: b === 0 && cleanAiText ? cleanAiText : undefined,
+              titleHint: suggestedTitle || undefined,
+              subjectHint: suggestedSubject || undefined,
+              difficulty,
+              quizStyle,
+              examFormat,
+            });
+            if (!suggestedTitle && res.title) suggestedTitle = res.title;
+            if (!suggestedSubject && res.subject) suggestedSubject = res.subject;
+            if (Array.isArray(res.items)) {
+              aggregatedItems.push(...res.items);
+            }
+          }
+        } else {
+          const res = await postJsonWithRetry<{
+            title?: string;
+            subject?: string;
+            items?: BlankItem[];
+          }>('/api/generate-quiz', {
+            images: [],
+            sourceText: cleanAiText,
+            titleHint: suggestedTitle || undefined,
+            subjectHint: suggestedSubject || undefined,
+            difficulty,
+            quizStyle,
+            examFormat,
+          });
+          if (!suggestedTitle && res.title) suggestedTitle = res.title;
+          if (!suggestedSubject && res.subject) suggestedSubject = res.subject;
+          if (Array.isArray(res.items)) {
+            aggregatedItems.push(...res.items);
+          }
+        }
+
+        const normalizedItems: BlankItem[] = [];
+        let runningBlanks = 0;
+        for (const item of aggregatedItems) {
+          if (normalizedItems.length >= 80) break;
+          const itemBlanks = item.blanks || [];
+          if (itemBlanks.length === 0) continue;
+          if (runningBlanks + itemBlanks.length > 950 && normalizedItems.length > 0) {
+            break;
+          }
+          normalizedItems.push({
+            ...item,
+            id: `item_${normalizedItems.length + 1}`,
+          });
+          runningBlanks += itemBlanks.length;
+        }
+
+        if (normalizedItems.length === 0) {
+          throw new Error('AI가 출제 가능한 문항을 찾지 못했습니다. 사진이나 본문을 조금 더 보강해 다시 시도해 주세요.');
+        }
+
+        const finalTitle =
+          suggestedTitle || (quizStyle === 'exam' ? 'AI 출제 실전 모의 테스트' : 'AI 출제 빈칸 테스트');
+        const finalSubject = suggestedSubject || '일반 학습';
+
+        // Only deduct 10 coins AFTER AI generation succeeds (admins spend 0)
+        await onSpendAiCoins(`AI ${quizStyle === 'exam' ? '실전 시험' : '빈칸 테스트'} 출제 (${finalTitle})`);
+
+        setTitle(finalTitle);
+        setSubject(finalSubject);
+        setGeneratedSourcePages(images.length);
+        setDraftItems(normalizedItems);
+        setNotice(
+          isAdmin
+            ? `관리자 무제한 모드로 AI ${normalizedItems.length}문항을 출제했습니다. (코인 차감 없음)`
+            : `10코인을 사용해 AI ${normalizedItems.length}문항을 출제했습니다. 아래에서 빈칸 위치·정답을 수정한 뒤 저장하면 미션 +5코인이 적립됩니다.`
+        );
+      } catch (err: unknown) {
+        setError(
+          formatUiError(
+            err,
+            'AI 문제 출제 중 오류가 발생했습니다. 잠시 후 다시 시도하거나 무료 사진·직접 모드를 이용해 주세요.'
+          )
+        );
+      } finally {
+        setIsGenerating(false);
+        setGenerationProgress(null);
+      }
       return;
     }
 
@@ -414,79 +566,31 @@ export const BatchUploadStudio: React.FC<BatchUploadStudioProps> = ({
         return;
       }
       setIsGenerating(true);
-      setGenerationProgress(null);
+      setGenerationProgress(`사진 ${images.length}장에서 글자를 읽을 준비를 하는 중...`);
 
       try {
-        const BATCH_SIZE = 3;
-        const chunks: CompressedImageResult[][] = [];
-        for (let i = 0; i < images.length; i += BATCH_SIZE) {
-          chunks.push(images.slice(i, i + BATCH_SIZE));
+        const recognizedText = await recognizeImagesLocally(images, (label, percent) => {
+          setGenerationProgress(`${label} (${percent}%)`);
+        });
+
+        if (!recognizedText.trim()) {
+          throw new Error(
+            "사진에서 글자를 충분히 찾지 못했습니다. 글씨가 더 선명하게 찍힌 사진으로 다시 시도하거나 '직접·텍스트로 만들기' 탭에서 본문을 입력해 주세요."
+          );
         }
 
-        const collectedItems: BlankItem[] = [];
-        let extractedTitle = title.trim();
-        let extractedSubject = subject.trim();
-        let partialWarning: string | null = null;
+        setLocalSourceText(recognizedText);
+        setGenerationProgress('읽어낸 문장에서 핵심 문항을 구성하는 중...');
 
-        for (let cIdx = 0; cIdx < chunks.length; cIdx++) {
-          const chunk = chunks[cIdx];
-          const startPage = cIdx * BATCH_SIZE + 1;
-          const endPage = startPage + chunk.length - 1;
-
-          if (chunks.length > 1) {
-            setGenerationProgress(
-              `사진 ${startPage}~${endPage} / ${images.length}장 분석 중...`
-            );
-          }
-
-          if (cIdx > 0) {
-            await new Promise((resolve) => window.setTimeout(resolve, 500));
-          }
-
-          try {
-            const data = await postJsonWithRetry<{
-              title?: string;
-              subject?: string;
-              items?: BlankItem[];
-            }>(
-              '/api/generate-quiz',
-              {
-                images: chunk.map((img) => ({
-                  mimeType: img.mimeType,
-                  data: img.data,
-                  name: img.name,
-                })),
-                titleHint: extractedTitle || undefined,
-                subjectHint: extractedSubject || undefined,
-                difficulty,
-                quizStyle,
-                examFormat,
-              },
-              { maxRetries: 2 }
-            );
-
-            if (!extractedTitle && data.title) {
-              extractedTitle = data.title;
-            }
-            if (!extractedSubject && data.subject) {
-              extractedSubject = data.subject;
-            }
-            if (Array.isArray(data.items) && data.items.length > 0) {
-              collectedItems.push(...data.items);
-            }
-          } catch (chunkErr: unknown) {
-            if (collectedItems.length > 0) {
-              partialWarning = `일부 페이지(${startPage}~${endPage}쪽) 처리 중 일시적 지연이 있어 먼저 추출된 ${Math.min(80, collectedItems.length)}개 문항을 불러왔습니다.`;
-              break;
-            }
-            throw chunkErr;
-          }
-        }
+        const rawGenerated =
+          quizStyle === 'exam'
+            ? generateLocalExamItems(recognizedText, difficulty, examFormat)
+            : generateLocalBlankItems(recognizedText, difficulty);
 
         // Normalize IDs and keep within Firestore limits (<= 80 items, <= 950 blanks)
         const normalizedItems: BlankItem[] = [];
         let runningBlanks = 0;
-        for (const item of collectedItems) {
+        for (const item of rawGenerated) {
           if (normalizedItems.length >= 80) break;
           const itemBlanks = item.blanks || [];
           if (itemBlanks.length === 0) continue;
@@ -502,24 +606,29 @@ export const BatchUploadStudio: React.FC<BatchUploadStudioProps> = ({
 
         if (normalizedItems.length === 0) {
           throw new Error(
-            '사진에서 문항을 추출하지 못했습니다. 글씨가 또렷하게 보이도록 다시 촬영해 주세요.'
+            "사진 속 글자에서 문제로 만들 문장을 구성하지 못했습니다. '직접·텍스트로 만들기' 탭으로 이동해 추출된 텍스트를 다듬고 [단어]를 표시해 보세요."
           );
         }
 
-        setTitle(
-          extractedTitle ||
-            title ||
-            (quizStyle === 'exam' ? 'AI 실전 모의 테스트' : 'AI 빈칸 학습 노트')
+        const inferred = inferTitleAndSubjectFromText(
+          recognizedText,
+          quizStyle === 'exam' ? '사진 실전 모의 테스트' : '사진 빈칸 학습 노트',
+          '일반 학습'
         );
-        setSubject(extractedSubject || subject || '일반 학습');
+
+        setTitle(title.trim() || inferred.title);
+        setSubject(subject.trim() || inferred.subject);
         setGeneratedSourcePages(images.length);
         setDraftItems(normalizedItems);
-        if (partialWarning) {
-          setNotice(partialWarning);
-        }
+        setNotice(
+          `사용량 제한 없이 사진 ${images.length}장에서 ${normalizedItems.length}개 문항을 생성했습니다. 아래에서 빈칸 위치나 보기 문항을 확인·수정할 수 있습니다.`
+        );
       } catch (err: unknown) {
         setError(
-          formatUiError(err, 'AI 분석 중 일시적인 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.')
+          formatUiError(
+            err,
+            '사진에서 문항을 생성하지 못했습니다. 더 선명한 사진으로 시도하거나 본문을 직접 입력해 주세요.'
+          )
         );
       } finally {
         setIsGenerating(false);
@@ -534,43 +643,26 @@ export const BatchUploadStudio: React.FC<BatchUploadStudioProps> = ({
     }
 
     setIsGenerating(true);
-    setGenerationProgress(null);
+    setGenerationProgress('틀린 개념을 바탕으로 맞춤형 문항을 구성하는 중...');
     try {
-      const data = await postJsonWithRetry<{
-        title?: string;
-        subject?: string;
-        items?: BlankItem[];
-      }>(
-        '/api/generate-from-wrong-notes',
-        {
-          wrongNotes: selectedWrongNotes.map((n) => ({
-            id: n.id,
-            subject: n.subject,
-            testTitle: n.testTitle,
-            contextText: n.contextText,
-            correctAnswer: n.correctAnswer,
-            lastUserAnswer: n.lastUserAnswer,
-            explanation: n.explanation,
-            wrongCount: n.wrongCount,
-          })),
-          difficulty,
-          quizStyle,
-          examFormat,
-          titleHint: title.trim() || undefined,
-          subjectHint:
-            subject.trim() || (wrongSubjectFilter !== '전체' ? wrongSubjectFilter : undefined),
-        },
-        { maxRetries: 2 }
-      );
+      const generated = generateLocalWrongNotesQuiz({
+        wrongNotes: selectedWrongNotes,
+        difficulty,
+        quizStyle,
+        examFormat,
+        titleHint: title.trim() || undefined,
+        subjectHint:
+          subject.trim() || (wrongSubjectFilter !== '전체' ? wrongSubjectFilter : undefined),
+      });
 
-      setTitle(
-        data.title ||
-          title ||
-          (quizStyle === 'exam' ? '오답 공략 실전 모의고사' : '오답 취약 개념 변형 테스트')
-      );
-      setSubject(data.subject || subject || '오답 취약 개념');
+      if (generated.items.length === 0) {
+        throw new Error('선택한 오답 항목으로 문항을 구성하지 못했습니다.');
+      }
+
+      setTitle(generated.title);
+      setSubject(generated.subject);
       setGeneratedSourcePages(0);
-      setDraftItems(data.items || []);
+      setDraftItems(generated.items);
     } catch (err: unknown) {
       setError(
         formatUiError(err, '오답 기반 문제 생성 중 오류가 발생했습니다. 다시 시도해 주세요.')
@@ -621,11 +713,15 @@ export const BatchUploadStudio: React.FC<BatchUploadStudioProps> = ({
         sourcePageCount: generatedSourcePages,
         items: enrichedItems,
       });
+      if (onAfterCreateTest) {
+        await onAfterCreateTest(saved).catch(() => undefined);
+      }
       if (launchMode) {
         onStartStudy(saved, launchMode);
       } else {
         setDraftItems(null);
         setImages([]);
+        setAiSourceText('');
         setLocalSourceText('');
         setTitle('');
         setSubject('');
@@ -643,8 +739,8 @@ export const BatchUploadStudio: React.FC<BatchUploadStudioProps> = ({
   );
 
   const isCurrentModeLocked =
-    (sourceMode === 'local' && localDisabled) ||
-    ((sourceMode === 'photo' || sourceMode === 'wrong') && aiDisabled);
+    (sourceMode === 'local' && localDisabled) || (sourceMode === 'ai' && aiDisabled);
+  const hasEnoughAiCoins = isAdmin || userCoins >= 10;
 
   return (
     <div className="max-w-5xl mx-auto space-y-6">
@@ -654,22 +750,51 @@ export const BatchUploadStudio: React.FC<BatchUploadStudioProps> = ({
             빈칸 · 문제 만들기
           </h1>
           <p className="text-sm text-slate-600 dark:text-slate-400 mt-1">
-            교과서 사진, 오답 노트, 또는 본문 텍스트로 빈칸 암기 노트와 실전 시험 문제를 만듭니다.
+            AI 정밀 출제(10코인) 또는 무료 사진·텍스트·오답 모드로 빈칸 암기 노트와 실전 시험을 만듭니다.
           </p>
         </div>
-        {draftItems && (
-          <button
-            type="button"
-            onClick={() => setDraftItems(null)}
-            className="text-sm font-medium text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white underline underline-offset-4 self-start sm:self-auto"
-          >
-            다시 설정하기
-          </button>
-        )}
+
+        <div className="flex flex-wrap items-center gap-3 self-start sm:self-auto">
+          <div className="inline-flex items-center gap-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-3.5 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 tabular-nums">
+            <Coins className="w-4 h-4 text-amber-500 shrink-0" />
+            {isAdmin ? (
+              <span>관리자 · 코인 무제한</span>
+            ) : (
+              <span>
+                보유 <strong className="font-bold text-slate-900 dark:text-slate-100">{userCoins}</strong>코인
+              </span>
+            )}
+          </div>
+          {draftItems && (
+            <button
+              type="button"
+              onClick={() => setDraftItems(null)}
+              className="text-sm font-medium text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white underline underline-offset-4"
+            >
+              다시 설정하기
+            </button>
+          )}
+        </div>
       </div>
 
       {!draftItems && (
         <div className="inline-flex flex-wrap items-center gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-800 max-w-full">
+          <button
+            type="button"
+            onClick={() => {
+              setSourceMode('ai');
+              setError(null);
+            }}
+            className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap tabular-nums ${
+              sourceMode === 'ai'
+                ? 'bg-white dark:bg-slate-900 text-blue-700 dark:text-blue-300 shadow-sm'
+                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
+            }`}
+          >
+            <Sparkles className="w-3.5 h-3.5" />
+            AI 빈칸·시험 출제 ({isAdmin ? '무제한' : '10코인'})
+            {aiDisabled ? ' · 점검중' : ''}
+          </button>
           <button
             type="button"
             onClick={() => {
@@ -682,7 +807,7 @@ export const BatchUploadStudio: React.FC<BatchUploadStudioProps> = ({
                 : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
             }`}
           >
-            사진으로 AI 출제{aiDisabled ? ' (점검중)' : ''}
+            사진 자동 출제 (무료)
           </button>
           <button
             type="button"
@@ -696,7 +821,7 @@ export const BatchUploadStudio: React.FC<BatchUploadStudioProps> = ({
                 : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
             }`}
           >
-            틀린 개념 복습 출제 ({wrongNotes.filter((n) => n.status === 'active').length}){aiDisabled ? ' (점검중)' : ''}
+            오답 복습 출제 ({wrongNotes.filter((n) => n.status === 'active').length})
           </button>
           <button
             type="button"
@@ -706,7 +831,7 @@ export const BatchUploadStudio: React.FC<BatchUploadStudioProps> = ({
             }}
             className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs sm:text-sm font-medium transition-colors whitespace-nowrap ${
               sourceMode === 'local'
-                ? 'bg-white dark:bg-slate-900 text-blue-700 dark:text-blue-300 shadow-sm'
+                ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
                 : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
             }`}
           >
@@ -739,27 +864,83 @@ export const BatchUploadStudio: React.FC<BatchUploadStudioProps> = ({
           <h2 className="text-lg font-bold text-slate-900 dark:text-slate-100">
             {sourceMode === 'local'
               ? '직접·텍스트 빈칸 만들기 기능이 현재 점검 중입니다'
-              : 'AI 자동 생성 기능이 현재 점검 중입니다'}
+              : 'AI 빈칸 테스트 출제 기능이 현재 점검 중입니다'}
           </h2>
           <p className="text-sm text-slate-600 dark:text-slate-300 max-w-md mx-auto leading-relaxed">
             {maintenanceMessage || '서비스 안정화를 위해 관리자가 일시적으로 해당 기능을 제한했습니다.'}
           </p>
-          {sourceMode !== 'local' && !localDisabled && (
+          {sourceMode === 'ai' && (
             <button
               type="button"
-              onClick={() => setSourceMode('local')}
+              onClick={() => setSourceMode('photo')}
               className="inline-flex items-center gap-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white px-4 py-2.5 text-sm font-semibold min-h-[42px]"
             >
-              <MousePointerClick className="w-4 h-4" />
-              직접·텍스트로 만들기 모드로 이동
+              무료 사진 자동 출제 모드로 이동
             </button>
           )}
         </div>
       ) : !draftItems ? (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
           <div className="lg:col-span-7 space-y-4">
-            {sourceMode === 'photo' ? (
+            {(sourceMode === 'photo' || sourceMode === 'ai') ? (
               <>
+                {sourceMode === 'ai' && (
+                  <div
+                    className={`rounded-2xl border p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+                      isAdmin
+                        ? 'border-blue-200 dark:border-blue-900 bg-blue-50/60 dark:bg-blue-950/30'
+                        : isRestricted || !hasEnoughAiCoins
+                        ? 'border-amber-200 dark:border-amber-900 bg-amber-50/70 dark:bg-amber-950/30'
+                        : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900'
+                    }`}
+                  >
+                    <div className="flex items-start gap-2.5">
+                      {!isAdmin && (isRestricted || !hasEnoughAiCoins) ? (
+                        <Lock className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                      ) : (
+                        <Coins className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0 mt-0.5" />
+                      )}
+                      <div className="space-y-0.5 text-xs">
+                        <p className="font-semibold text-slate-900 dark:text-slate-100 tabular-nums">
+                          {isAdmin
+                            ? '관리자 전용 무제한 AI 출제 (코인 차감 없음)'
+                            : isRestricted
+                            ? '계정 기능 제한 상태 · AI 출제를 이용할 수 없습니다'
+                            : hasEnoughAiCoins
+                            ? `AI 빈칸 테스트 출제 가능 (1회 10코인 차감 · 현재 ${userCoins}코인)`
+                            : `보유 ${userCoins}코인 · AI 출제에는 10코인이 필요합니다`}
+                        </p>
+                        <p className="text-slate-600 dark:text-slate-400">
+                          {isAdmin
+                            ? '사진이나 본문을 올리면 AI가 문맥과 핵심 개념을 정밀하게 분석해 빈칸·실전 문제를 출제합니다.'
+                            : !hasEnoughAiCoins
+                            ? '빈칸 만들기, 질문·답변 미션마다 +5코인씩 적립됩니다. 지금 바로 무료 사진·직접 모드를 이용할 수도 있습니다.'
+                            : '생성 성공 시에만 10코인이 차감되며, 저장 시 만들기 미션 +5코인이 다시 적립됩니다.'}
+                        </p>
+                      </div>
+                    </div>
+                    {!isAdmin && !hasEnoughAiCoins && (
+                      <div className="flex items-center gap-2 shrink-0">
+                        {onGoMissions && (
+                          <button
+                            type="button"
+                            onClick={onGoMissions}
+                            className="rounded-xl bg-amber-600 hover:bg-amber-700 text-white px-3 py-1.5 text-xs font-semibold whitespace-nowrap"
+                          >
+                            미션 확인하기
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => setSourceMode('photo')}
+                          className="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 whitespace-nowrap"
+                        >
+                          무료 모드 쓰기
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
                 <div
                   onDragOver={(e) => {
                     e.preventDefault();
@@ -900,6 +1081,26 @@ export const BatchUploadStudio: React.FC<BatchUploadStudioProps> = ({
                     </div>
                   </div>
                 )}
+
+                {sourceMode === 'ai' && (
+                  <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-5 space-y-2">
+                    <div className="flex items-center justify-between text-xs">
+                      <label className="font-semibold text-slate-800 dark:text-slate-200">
+                        학습 본문 텍스트 (선택 · 사진 없이 텍스트만으로도 AI 출제 가능)
+                      </label>
+                      <span className="text-slate-500 dark:text-slate-400 tabular-nums">
+                        {aiSourceText.length}자
+                      </span>
+                    </div>
+                    <textarea
+                      rows={5}
+                      value={aiSourceText}
+                      onChange={(e) => setAiSourceText(e.target.value)}
+                      placeholder="사진을 올리거나, 출제할 개념·교과서 본문 텍스트를 직접 붙여넣어 주세요. 사진과 텍스트를 함께 넣으면 더 정교하게 출제됩니다."
+                      className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3.5 py-2.5 text-sm leading-relaxed text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                    />
+                  </div>
+                )}
               </>
             ) : sourceMode === 'local' ? (
               <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 sm:p-6 space-y-4">
@@ -918,7 +1119,7 @@ export const BatchUploadStudio: React.FC<BatchUploadStudioProps> = ({
                       본문 입력 · 사진 글자 추출로 빈칸 만들기
                     </h2>
                     <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 leading-relaxed">
-                      AI 사용량 제한 없이 무제한으로 만들 수 있습니다. 사진에서 글자를 뽑아오거나 본문을 붙여넣은 뒤, 생성 화면에서 단어를 눌러 빈칸 위치를 자유롭게 정하세요.
+                      사용량 제한 없이 무제한으로 만들 수 있습니다. 사진에서 글자를 뽑아오거나 본문을 붙여넣은 뒤, 생성 화면에서 단어를 눌러 빈칸 위치를 자유롭게 정하세요.
                     </p>
                   </div>
 
@@ -1140,42 +1341,40 @@ export const BatchUploadStudio: React.FC<BatchUploadStudioProps> = ({
           <div className="lg:col-span-5">
             <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-5">
               <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
-                {sourceMode === 'local' ? '직접 빈칸 추출 설정' : '출제 형식 및 난도 설정'}
+                출제 형식 및 난도 설정
               </h2>
 
-              {sourceMode !== 'local' && (
-                <div className="space-y-2">
-                  <span className="block text-xs font-medium text-slate-600 dark:text-slate-400">
-                    문제 형태
-                  </span>
-                  <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-800">
-                    <button
-                      type="button"
-                      onClick={() => setQuizStyle('blank')}
-                      className={`py-2 px-3 rounded-lg text-xs font-semibold transition-colors ${
-                        quizStyle === 'blank'
-                          ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
-                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
-                      }`}
-                    >
-                      빈칸 채우기 테스트
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setQuizStyle('exam')}
-                      className={`py-2 px-3 rounded-lg text-xs font-semibold transition-colors ${
-                        quizStyle === 'exam'
-                          ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
-                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
-                      }`}
-                    >
-                      실전 시험 문제
-                    </button>
-                  </div>
+              <div className="space-y-2">
+                <span className="block text-xs font-medium text-slate-600 dark:text-slate-400">
+                  문제 형태
+                </span>
+                <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-800">
+                  <button
+                    type="button"
+                    onClick={() => setQuizStyle('blank')}
+                    className={`py-2 px-3 rounded-lg text-xs font-semibold transition-colors ${
+                      quizStyle === 'blank'
+                        ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
+                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
+                    }`}
+                  >
+                    빈칸 채우기 테스트
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setQuizStyle('exam')}
+                    className={`py-2 px-3 rounded-lg text-xs font-semibold transition-colors ${
+                      quizStyle === 'exam'
+                        ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
+                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
+                    }`}
+                  >
+                    실전 시험 문제
+                  </button>
                 </div>
-              )}
+              </div>
 
-              {sourceMode !== 'local' && quizStyle === 'exam' && (
+              {quizStyle === 'exam' && (
                 <div className="space-y-2">
                   <span className="block text-xs font-medium text-slate-600 dark:text-slate-400">
                     시험 문항 구성
@@ -1201,9 +1400,7 @@ export const BatchUploadStudio: React.FC<BatchUploadStudioProps> = ({
 
               <div className="space-y-1.5">
                 <label className="block text-xs font-medium text-slate-600 dark:text-slate-400">
-                  {sourceMode === 'local'
-                    ? '테스트 제목 (비워두면 첫 줄 기준 자동 생성)'
-                    : '테스트 제목 (비워두면 AI가 자동 추출)'}
+                  테스트 제목 (비워두면 본문 기준 자동 생성)
                 </label>
                 <input
                   type="text"
@@ -1225,9 +1422,7 @@ export const BatchUploadStudio: React.FC<BatchUploadStudioProps> = ({
 
               <div className="space-y-1.5">
                 <label className="block text-xs font-medium text-slate-600 dark:text-slate-400">
-                  {sourceMode === 'local'
-                    ? '과목명 (선택)'
-                    : '과목명 (비워두면 AI가 자동 분류)'}
+                  과목명 (비워두면 자동 분류)
                 </label>
                 <input
                   type="text"
@@ -1242,48 +1437,30 @@ export const BatchUploadStudio: React.FC<BatchUploadStudioProps> = ({
               <div className="space-y-2.5">
                 <div className="flex items-center justify-between text-xs">
                   <span className="font-medium text-slate-600 dark:text-slate-400">
-                    {sourceMode !== 'local' && quizStyle === 'exam'
-                      ? '시험 난이도 · 분량'
-                      : '난이도 · 빈칸 수 규모'}
+                    {quizStyle === 'exam' ? '시험 난이도 · 분량' : '난이도 · 빈칸 수 규모'}
                   </span>
                   <span className="font-semibold text-blue-600 dark:text-blue-400 tabular-nums">
-                    {(sourceMode === 'local'
-                      ? BLANK_DIFFICULTY_OPTIONS.find((d) => d.id === difficulty) ||
-                        BLANK_DIFFICULTY_OPTIONS[1]
-                      : activeDifficultyMeta
-                    ).perItem}{' '}
-                    ·{' '}
-                    {(sourceMode === 'local'
-                      ? BLANK_DIFFICULTY_OPTIONS.find((d) => d.id === difficulty) ||
-                        BLANK_DIFFICULTY_OPTIONS[1]
-                      : activeDifficultyMeta
-                    ).totalRange}
+                    {activeDifficultyMeta.perItem} · {activeDifficultyMeta.totalRange}
                   </span>
                 </div>
                 <div className="grid grid-cols-4 gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-800">
-                  {(sourceMode === 'local' ? BLANK_DIFFICULTY_OPTIONS : difficultyOptions).map(
-                    (opt) => (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        onClick={() => setDifficulty(opt.id)}
-                        className={`py-2 px-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
-                          difficulty === opt.id
-                            ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
-                            : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-                        }`}
-                      >
-                        {opt.label}
-                      </button>
-                    )
-                  )}
+                  {difficultyOptions.map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setDifficulty(opt.id)}
+                      className={`py-2 px-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
+                        difficulty === opt.id
+                          ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
+                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
                 </div>
                 <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-                  {(sourceMode === 'local'
-                    ? BLANK_DIFFICULTY_OPTIONS.find((d) => d.id === difficulty) ||
-                      BLANK_DIFFICULTY_OPTIONS[1]
-                    : activeDifficultyMeta
-                  ).desc}
+                  {activeDifficultyMeta.desc}
                 </p>
               </div>
 
@@ -1293,7 +1470,10 @@ export const BatchUploadStudio: React.FC<BatchUploadStudioProps> = ({
                 disabled={
                   isGenerating ||
                   isRunningOcr ||
-                  (sourceMode === 'photo'
+                  (sourceMode === 'ai'
+                    ? (!isAdmin && (isRestricted || !hasEnoughAiCoins)) ||
+                      (images.length === 0 && aiSourceText.trim().length < 10)
+                    : sourceMode === 'photo'
                     ? images.length === 0
                     : sourceMode === 'local'
                     ? !localSourceText.trim()
@@ -1306,13 +1486,15 @@ export const BatchUploadStudio: React.FC<BatchUploadStudioProps> = ({
                     <Loader2 className="w-4 h-4 animate-spin" />
                     {generationProgress
                       ? generationProgress
+                      : sourceMode === 'ai'
+                      ? 'AI가 문항을 출제하는 중...'
                       : sourceMode === 'local'
-                      ? '텍스트에서 빈칸 문항 추출 중...'
+                      ? '본문에서 문항을 구성하는 중...'
                       : quizStyle === 'exam'
-                      ? 'AI가 실제 시험 형태의 문제를 출제하는 중...'
+                      ? '실전 시험 문제를 구성하는 중...'
                       : sourceMode === 'photo'
-                      ? `AI가 사진 ${images.length}장에서 ${activeDifficultyMeta.label} 빈칸을 생성 중...`
-                      : `AI가 틀린 개념 ${selectedWrongNotes.length}개로 새 문제를 출제 중...`}
+                      ? `사진 ${images.length}장에서 ${activeDifficultyMeta.label} 빈칸을 생성 중...`
+                      : `틀린 개념 ${selectedWrongNotes.length}개로 새 문제를 만드는 중...`}
                   </>
                 ) : (
                   <>
@@ -1321,21 +1503,31 @@ export const BatchUploadStudio: React.FC<BatchUploadStudioProps> = ({
                     ) : (
                       <Sparkles className="w-4 h-4" />
                     )}
-                    {sourceMode === 'local'
-                      ? '바로 빈칸 만들기'
+                    {sourceMode === 'ai'
+                      ? isAdmin
+                        ? quizStyle === 'exam'
+                          ? 'AI로 실전 시험 출제하기 (관리자 무제한)'
+                          : 'AI로 빈칸 테스트 출제하기 (관리자 무제한)'
+                        : quizStyle === 'exam'
+                        ? 'AI로 실전 시험 출제하기 (10코인)'
+                        : 'AI로 빈칸 테스트 출제하기 (10코인)'
+                      : sourceMode === 'local'
+                      ? quizStyle === 'exam'
+                        ? '본문으로 실전 시험 만들기'
+                        : '바로 빈칸 만들기'
                       : quizStyle === 'exam'
                       ? sourceMode === 'photo'
-                        ? 'AI 실전 시험 문제 만들기'
+                        ? '사진으로 실전 시험 만들기'
                         : `틀린 개념 ${selectedWrongNotes.length}개로 실전 시험 만들기`
                       : sourceMode === 'photo'
-                      ? 'AI 빈칸 테스트 생성하기'
+                      ? '사진으로 빈칸 테스트 만들기'
                       : `틀린 개념 ${selectedWrongNotes.length}개로 빈칸 테스트 만들기`}
                   </>
                 )}
               </button>
 
               <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-                생성 후에도 단어를 클릭하거나 [괄호]를 옮겨 빈칸 위치·정답·힌트를 직접 수정한 뒤 저장할 수 있습니다.
+                생성 후에도 단어를 클릭하거나 [괄호]를 옮겨 빈칸 위치·정답·힌트를 직접 수정한 뒤 저장할 수 있으며, 저장 시 만들기 미션 +5코인이 적립됩니다.
               </p>
             </div>
           </div>

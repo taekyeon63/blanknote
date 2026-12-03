@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import {
   CheckCircle2,
+  Coins,
   Eye,
   EyeOff,
   Loader2,
@@ -10,25 +11,30 @@ import {
   Send,
   ShieldCheck,
   Trash2,
+  UserCog,
   UserPlus,
   Wrench,
 } from 'lucide-react';
 import type {
+  AccountStatus,
   AdminRole,
   CommunityPost,
   QnaAnswer,
   QnaQuestion,
   SystemMaintenanceConfig,
+  UserAccount,
 } from '../types';
 import { formatUiError } from '../utils/apiClient';
 
 interface AdminViewProps {
+  currentUserId: string;
   isPrimaryAdmin: boolean;
   adminEmail: string;
   maintenanceConfig: SystemMaintenanceConfig;
   allPosts: CommunityPost[];
   allQnaQuestions: QnaQuestion[];
   allQnaAnswers: QnaAnswer[];
+  allUserAccounts: UserAccount[];
   adminRoles: AdminRole[];
   onSaveMaintenance: (
     next: Omit<SystemMaintenanceConfig, 'id' | 'updatedBy' | 'updatedAt'>
@@ -53,17 +59,24 @@ interface AdminViewProps {
     asAdmin?: boolean;
   }) => Promise<string>;
   onDeleteQnaAnswer: (answerId: string) => Promise<void>;
+  onUpdateUserAccount: (
+    targetUid: string,
+    updates: { coins?: number; accountStatus?: AccountStatus; reason?: string }
+  ) => Promise<void>;
+  onLookupUserAccount: (targetUid: string) => Promise<UserAccount | null>;
   onGrantAdmin: (uid: string, email: string) => Promise<void>;
   onRevokeAdmin: (uid: string) => Promise<void>;
 }
 
 export const AdminView: React.FC<AdminViewProps> = ({
+  currentUserId,
   isPrimaryAdmin,
   adminEmail,
   maintenanceConfig,
   allPosts,
   allQnaQuestions,
   allQnaAnswers,
+  allUserAccounts,
   adminRoles,
   onSaveMaintenance,
   onUpdatePost,
@@ -74,6 +87,8 @@ export const AdminView: React.FC<AdminViewProps> = ({
   onDeleteQnaQuestion,
   onCreateQnaAnswer,
   onDeleteQnaAnswer,
+  onUpdateUserAccount,
+  onLookupUserAccount,
   onGrantAdmin,
   onRevokeAdmin,
 }) => {
@@ -127,6 +142,38 @@ export const AdminView: React.FC<AdminViewProps> = ({
   const [busyQnaId, setBusyQnaId] = useState<string | null>(null);
   const [confirmDeleteQnaId, setConfirmDeleteQnaId] = useState<string | null>(null);
   const [qnaError, setQnaError] = useState<string | null>(null);
+
+  // User account coins & status management states
+  const [userSearch, setUserSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState<'all' | AccountStatus>('all');
+  const [lookupUid, setLookupUid] = useState('');
+  const [lookedUpAccounts, setLookedUpAccounts] = useState<UserAccount[]>([]);
+  const [coinDrafts, setCoinDrafts] = useState<Record<string, string>>({});
+  const [busyUserId, setBusyUserId] = useState<string | null>(null);
+  const [userNotice, setUserNotice] = useState<string | null>(null);
+  const [userError, setUserError] = useState<string | null>(null);
+
+  const combinedUsers = useMemo(() => {
+    const map = new Map<string, UserAccount>();
+    allUserAccounts.forEach((acc) => map.set(acc.id, acc));
+    lookedUpAccounts.forEach((acc) => {
+      if (!map.has(acc.id)) map.set(acc.id, acc);
+    });
+    return Array.from(map.values());
+  }, [allUserAccounts, lookedUpAccounts]);
+
+  const filteredUsers = useMemo(() => {
+    const q = userSearch.trim().toLowerCase();
+    return combinedUsers.filter((acc) => {
+      if (statusFilter !== 'all' && acc.accountStatus !== statusFilter) return false;
+      if (!q) return true;
+      return (
+        acc.displayName.toLowerCase().includes(q) ||
+        acc.email.toLowerCase().includes(q) ||
+        acc.id.toLowerCase().includes(q)
+      );
+    });
+  }, [combinedUsers, userSearch, statusFilter]);
 
   const answersByQuestion = useMemo(() => {
     const map = new Map<string, QnaAnswer[]>();
@@ -253,6 +300,60 @@ export const AdminView: React.FC<AdminViewProps> = ({
     }
   };
 
+  const handleAdjustUser = async (
+    acc: UserAccount,
+    updates: { coins?: number; accountStatus?: AccountStatus; reason?: string }
+  ) => {
+    setBusyUserId(acc.id);
+    setUserError(null);
+    setUserNotice(null);
+    try {
+      await onUpdateUserAccount(acc.id, updates);
+      setLookedUpAccounts((prev) =>
+        prev.map((item) =>
+          item.id === acc.id
+            ? {
+                ...item,
+                coins: typeof updates.coins === 'number' ? updates.coins : item.coins,
+                accountStatus: updates.accountStatus ?? item.accountStatus,
+              }
+            : item
+        )
+      );
+      if (typeof updates.coins === 'number') {
+        setCoinDrafts((prev) => ({ ...prev, [acc.id]: String(updates.coins) }));
+      }
+      setUserNotice(`${acc.displayName || acc.email || acc.id} 계정이 업데이트되었습니다.`);
+    } catch (err: unknown) {
+      setUserError(formatUiError(err, '사용자 계정 정보를 수정하지 못했습니다.'));
+    } finally {
+      setBusyUserId(null);
+    }
+  };
+
+  const handleLookupUid = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const uid = lookupUid.trim();
+    if (!uid) return;
+    setBusyUserId(uid);
+    setUserError(null);
+    setUserNotice(null);
+    try {
+      const found = await onLookupUserAccount(uid);
+      if (!found) {
+        setUserError('해당 UID의 사용자 계정을 찾지 못했습니다.');
+        return;
+      }
+      setLookedUpAccounts((prev) => [found, ...prev.filter((p) => p.id !== found.id)]);
+      setUserSearch(found.id);
+      setLookupUid('');
+    } catch (err: unknown) {
+      setUserError(formatUiError(err, '사용자 계정을 조회하지 못했습니다.'));
+    } finally {
+      setBusyUserId(null);
+    }
+  };
+
   return (
     <div className="max-w-6xl mx-auto space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 border-b border-slate-200 dark:border-slate-800 pb-5">
@@ -364,8 +465,8 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 key: 'ai',
                 checked: disableAiQuiz,
                 onChange: setDisableAiQuiz,
-                title: 'AI 사진·오답 문제 생성 점검',
-                desc: '사진 업로드 및 오답 AI 출제·AI 분석 기능을 일시 중단합니다.',
+                title: 'AI 빈칸·시험 출제 점검',
+                desc: '10코인 AI 빈칸·시험 출제 기능을 일시 중단합니다 (무료 사진·직접 모드는 정상 이용 가능).',
               },
               {
                 key: 'local',
@@ -802,7 +903,215 @@ export const AdminView: React.FC<AdminViewProps> = ({
         )}
       </section>
 
-      {/* Section 4: Admin Access List */}
+      {/* Section 4: User Accounts, Coins & Status Control */}
+      <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-start gap-2.5">
+            <UserCog className="w-5 h-5 text-blue-600 dark:text-blue-400 shrink-0 mt-0.5" />
+            <div>
+              <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100 tabular-nums">
+                계정 코인 · 상태 관리 ({filteredUsers.length}명)
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                회원별 보유 코인을 지급·조정하거나 계정 상태(정상 · 기능 제한 · 정지)를 변경할 수 있습니다. 관리자는 코인 제한 없이 AI 출제가 가능합니다.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={userSearch}
+                onChange={(e) => setUserSearch(e.target.value)}
+                placeholder="이름, 이메일, UID 검색..."
+                className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 pl-8 pr-3 py-1.5 text-xs"
+              />
+            </div>
+
+            <div className="flex items-center gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-800">
+              {(
+                [
+                  { id: 'all', label: '전체' },
+                  { id: 'active', label: '정상' },
+                  { id: 'restricted', label: '기능 제한' },
+                  { id: 'suspended', label: '정지' },
+                ] as const
+              ).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setStatusFilter(tab.id)}
+                  className={`px-2.5 py-1 rounded-lg text-xs font-medium whitespace-nowrap ${
+                    statusFilter === tab.id
+                      ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
+                      : 'text-slate-600 dark:text-slate-400'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        {!isPrimaryAdmin && (
+          <form onSubmit={(e) => void handleLookupUid(e)} className="flex flex-col sm:flex-row gap-2">
+            <input
+              type="text"
+              value={lookupUid}
+              onChange={(e) => setLookupUid(e.target.value)}
+              placeholder="관리할 회원 UID를 직접 입력해 조회..."
+              className="flex-1 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3.5 py-2 text-xs"
+            />
+            <button
+              type="submit"
+              disabled={!lookupUid.trim()}
+              className="rounded-xl bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 px-4 py-2 text-xs font-semibold disabled:opacity-50 whitespace-nowrap"
+            >
+              UID 계정 조회
+            </button>
+          </form>
+        )}
+
+        {userNotice && (
+          <div className="rounded-xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 px-4 py-2.5 text-xs font-medium text-emerald-800 dark:text-emerald-200 flex items-center gap-2">
+            <CheckCircle2 className="w-4 h-4 shrink-0" />
+            {userNotice}
+          </div>
+        )}
+
+        {userError && (
+          <div
+            role="alert"
+            className="rounded-xl border border-red-200 dark:border-red-900 bg-red-50 dark:bg-red-950/40 px-4 py-2.5 text-xs text-red-700 dark:text-red-300"
+          >
+            {userError}
+          </div>
+        )}
+
+        {filteredUsers.length === 0 ? (
+          <div className="py-10 text-center text-sm text-slate-500 dark:text-slate-400">
+            표시할 사용자 계정이 없습니다.
+          </div>
+        ) : (
+          <div className="divide-y divide-slate-100 dark:divide-slate-800">
+            {filteredUsers.map((acc) => {
+              const isBusy = busyUserId === acc.id;
+              const isSelf = acc.id === currentUserId;
+              const draftVal = coinDrafts[acc.id] ?? String(acc.coins);
+              const parsedDraft = Math.max(0, Math.min(1_000_000, Math.round(Number(draftVal) || 0)));
+
+              return (
+                <div
+                  key={acc.id}
+                  className="py-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-3"
+                >
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex flex-wrap items-center gap-2 text-xs">
+                      <span className="font-semibold text-slate-900 dark:text-slate-100">
+                        {acc.displayName || '이름 없음'}
+                      </span>
+                      <span className="text-slate-400">·</span>
+                      <span className="text-slate-600 dark:text-slate-300">{acc.email || '이메일 없음'}</span>
+                      <span className="text-slate-400">·</span>
+                      <span
+                        className={`font-semibold ${
+                          acc.accountStatus === 'suspended'
+                            ? 'text-red-600 dark:text-red-400'
+                            : acc.accountStatus === 'restricted'
+                            ? 'text-amber-600 dark:text-amber-400'
+                            : 'text-emerald-600 dark:text-emerald-400'
+                        }`}
+                      >
+                        {acc.accountStatus === 'suspended'
+                          ? '계정 정지'
+                          : acc.accountStatus === 'restricted'
+                          ? '기능 제한'
+                          : '정상'}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-slate-400 font-mono-nums truncate">
+                      UID: {acc.id}
+                    </p>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <span className="inline-flex items-center gap-1 rounded-lg bg-slate-100 dark:bg-slate-800 px-2.5 py-1.5 text-xs font-semibold text-slate-800 dark:text-slate-100 tabular-nums">
+                      <Coins className="w-3.5 h-3.5 text-amber-500" />
+                      {acc.coins}
+                    </span>
+
+                    <div className="inline-flex items-center gap-1">
+                      {([-10, -5, 5, 10] as const).map((delta) => (
+                        <button
+                          key={delta}
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() =>
+                            void handleAdjustUser(acc, {
+                              coins: Math.max(0, Math.min(1_000_000, acc.coins + delta)),
+                              reason: `관리자 코인 ${delta > 0 ? `+${delta}` : delta} 조정`,
+                            })
+                          }
+                          className="rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 px-2 py-1 text-[11px] font-semibold tabular-nums disabled:opacity-50"
+                        >
+                          {delta > 0 ? `+${delta}` : delta}
+                        </button>
+                      ))}
+                    </div>
+
+                    <div className="inline-flex items-center gap-1">
+                      <input
+                        type="number"
+                        min={0}
+                        max={1000000}
+                        value={draftVal}
+                        onChange={(e) =>
+                          setCoinDrafts((prev) => ({ ...prev, [acc.id]: e.target.value }))
+                        }
+                        className="w-20 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-2 py-1 text-xs font-mono-nums"
+                      />
+                      <button
+                        type="button"
+                        disabled={isBusy || parsedDraft === acc.coins}
+                        onClick={() =>
+                          void handleAdjustUser(acc, {
+                            coins: parsedDraft,
+                            reason: `관리자 코인 설정 (${acc.coins} → ${parsedDraft})`,
+                          })
+                        }
+                        className="rounded-lg bg-blue-600 hover:bg-blue-700 disabled:opacity-40 text-white px-2.5 py-1 text-xs font-semibold whitespace-nowrap"
+                      >
+                        설정
+                      </button>
+                    </div>
+
+                    <select
+                      value={acc.accountStatus}
+                      disabled={isBusy || isSelf}
+                      onChange={(e) =>
+                        void handleAdjustUser(acc, {
+                          accountStatus: e.target.value as AccountStatus,
+                        })
+                      }
+                      aria-label="계정 상태 변경"
+                      className="rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1 text-xs font-medium text-slate-800 dark:text-slate-100 disabled:opacity-50"
+                    >
+                      <option value="active">정상 (active)</option>
+                      <option value="restricted">기능 제한 (restricted)</option>
+                      <option value="suspended">계정 정지 (suspended)</option>
+                    </select>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </section>
+
+      {/* Section 5: Admin Access List */}
       {isPrimaryAdmin && (
         <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-4">
           <div className="flex items-center gap-2.5">

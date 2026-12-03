@@ -548,6 +548,7 @@ async function startServer() {
     try {
       const body = req.body as {
         images?: ImageInput[];
+        sourceText?: string;
         titleHint?: string;
         subjectHint?: string;
         blankDensity?: string;
@@ -557,8 +558,11 @@ async function startServer() {
       };
 
       const images = Array.isArray(body?.images) ? body.images : [];
-      if (images.length === 0) {
-        res.status(400).json({ error: "학습지 또는 교과서 이미지를 최소 1장 이상 업로드해 주세요." });
+      const cleanSourceText = String(body?.sourceText || "").trim().slice(0, 12000);
+      if (images.length === 0 && cleanSourceText.length < 10) {
+        res.status(400).json({
+          error: "학습지 사진을 1장 이상 올리거나 10자 이상의 학습 본문을 입력해 주세요.",
+        });
         return;
       }
       if (images.length > 12) {
@@ -583,8 +587,8 @@ async function startServer() {
         });
       }
 
-      if (parts.length === 0) {
-        res.status(400).json({ error: "유효한 이미지 데이터가 없습니다." });
+      if (parts.length === 0 && cleanSourceText.length < 10) {
+        res.status(400).json({ error: "유효한 이미지 또는 본문 데이터가 없습니다." });
         return;
       }
 
@@ -592,7 +596,7 @@ async function startServer() {
         quizStyle === "exam"
           ? [
               "실전 시험 문제 출제 규칙:",
-              "1. 사진의 학습 내용을 단순 요약하지 말고, 실제 학교 중간·기말고사 및 수능/모의평가에 출제되는 완성된 시험 문항으로 출제하세요.",
+              "1. 사진 또는 본문의 학습 내용을 단순 요약하지 말고, 실제 학교 중간·기말고사 및 수능/모의평가에 출제되는 완성된 시험 문항으로 출제하세요.",
               "2. textWithBlanks에는 실제 시험 발문을 작성하세요 (예: '다음 설명에 해당하는 현상으로 가장 옳은 것은?', '<보기>에서 옳은 설명만을 있는 대로 고른 것은?', '다음 진술이 옳으면 O, 틀리면 X를 고르시오.').",
               "3. <자료>, 지문, 실험 상황, 또는 '<보기> ㄱ. ... ㄴ. ... ㄷ. ...' 박스가 필요한 문항은 passage 필드에 깔끔하게 분리해 작성하세요.",
               "4. blanks 배열에는 정확히 index: 0인 1개 요소만 넣으세요.",
@@ -601,7 +605,7 @@ async function startServer() {
             ]
           : [
               "빈칸 문제 작성 규칙:",
-              "1. 사진에 있는 실제 학습 내용(정의, 핵심 개념, 공식, 역사적 사실, 영어/어휘 문장 등)을 왜곡 없이 정확한 한국어(또는 원문 어휘)로 정리하세요.",
+              "1. 사진 또는 본문에 있는 실제 학습 내용(정의, 핵심 개념, 공식, 역사적 사실, 영어/어휘 문장 등)을 왜곡 없이 정확한 한국어(또는 원문 어휘)로 정리하세요.",
               "2. 각 문항의 questionType은 'blank'로 설정하고, textWithBlanks 안에는 반드시 {{0}}, {{1}}, {{2}} ... 형태의 0부터 시작해 1씩 증가하는 번호 플레이스홀더를 넣고 blanks 배열의 index와 1:1로 일치시키세요.",
               "3. 한 문항당 최대 20개까지 빈칸을 넣을 수 있으며, 플레이스홀더 번호가 빠지거나 어긋나면 안 됩니다.",
               "4. 각 blank의 answer는 간결하고 명확한 핵심 단어/구절로 작성하세요 (최대 60자).",
@@ -610,12 +614,20 @@ async function startServer() {
               "7. explanation에는 정답의 원리나 오답 시 기억해야 할 핵심 포인트를 간결히 작성하세요.",
             ];
 
+      const sourceHeader =
+        parts.length > 0 && cleanSourceText
+          ? `업로드된 ${parts.length}장의 사진과 함께 제공된 학습 본문을 종합 분석하여`
+          : parts.length > 0
+          ? `업로드된 ${parts.length}장의 학습지/교과서 사진을 순서대로 꼼꼼히 판독하여`
+          : `아래 학습 본문 텍스트를 분석하여`;
+
       const prompt = [
-        `업로드된 ${parts.length}장의 학습지/교과서 사진을 순서대로 꼼꼼히 판독하여 ${
+        `${sourceHeader} ${
           quizStyle === "exam" ? "실전 시험형 평가 문제" : "빈칸 암기·테스트 문항"
         }를 생성하세요.`,
         body.titleHint ? `사용자 제목 힌트: ${body.titleHint}` : "",
         body.subjectHint ? `사용자 과목 힌트: ${body.subjectHint}` : "",
+        cleanSourceText ? `\n[학습 본문 텍스트]\n${cleanSourceText}` : "",
         "",
         difficultyGuide,
         "",

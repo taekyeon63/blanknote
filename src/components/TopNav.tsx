@@ -1,6 +1,15 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { ChevronDown, LogOut, Moon, ShieldCheck, Smartphone, Sun } from 'lucide-react';
-import type { AppView } from '../types';
+import {
+  ChevronDown,
+  Coins,
+  HelpCircle,
+  LogOut,
+  Moon,
+  ShieldCheck,
+  Smartphone,
+  Sun,
+} from 'lucide-react';
+import type { AccountStatus, AppView } from '../types';
 import { useAuth } from '../contexts/AuthContext';
 
 interface TopNavProps {
@@ -9,6 +18,9 @@ interface TopNavProps {
   isDark: boolean;
   onToggleTheme: () => void;
   isAdmin?: boolean;
+  coins?: number;
+  accountStatus?: AccountStatus;
+  onOpenTutorial: () => void;
 }
 
 const BASE_NAV_ITEMS: Array<{ id: AppView; label: string }> = [
@@ -25,6 +37,9 @@ export const TopNav: React.FC<TopNavProps> = ({
   isDark,
   onToggleTheme,
   isAdmin = false,
+  coins = 0,
+  accountStatus = 'active',
+  onOpenTutorial,
 }) => {
   const { user, profile, signOutUser } = useAuth();
   const navItems = isAdmin
@@ -57,7 +72,7 @@ export const TopNav: React.FC<TopNavProps> = ({
           블랭크노트
         </button>
 
-        {/* Zone 2: 5 concise single-line nav links (desktop) */}
+        {/* Zone 2: concise single-line nav links (desktop) */}
         <nav className="hidden md:flex items-center gap-7 text-sm font-medium" aria-label="주 메뉴">
           {navItems.map((item) => {
             const isActive = activeView === item.id;
@@ -85,21 +100,40 @@ export const TopNav: React.FC<TopNavProps> = ({
             onClick={() => setMenuOpen((prev) => !prev)}
             className="inline-flex items-center gap-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 px-3 py-1.5 md:px-4 md:py-2 text-xs md:text-sm font-medium text-slate-800 dark:text-slate-100 transition-colors whitespace-nowrap shrink-0 min-h-[36px] md:min-h-[40px]"
           >
-            <span className="max-w-[110px] truncate">{displayName}</span>
+            <span className="max-w-[96px] truncate">{displayName}</span>
+            <span className="text-slate-300 dark:text-slate-700" aria-hidden="true">
+              ·
+            </span>
+            <span className="inline-flex items-center gap-1 text-amber-600 dark:text-amber-400 font-semibold tabular-nums">
+              <Coins className="w-3.5 h-3.5 shrink-0" />
+              {isAdmin ? '무제한' : `${coins}`}
+            </span>
             <ChevronDown className="w-3.5 h-3.5 text-slate-500 shrink-0" />
           </button>
 
           {menuOpen && (
-            <div className="absolute right-0 mt-2 w-56 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-lg py-1.5 z-50">
-              <div className="px-3.5 py-2 border-b border-slate-100 dark:border-slate-800">
-                <p className="text-xs font-medium text-slate-900 dark:text-slate-100 truncate">
-                  {displayName}
-                </p>
+            <div className="absolute right-0 mt-2 w-60 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-lg py-1.5 z-50">
+              <div className="px-3.5 py-2.5 border-b border-slate-100 dark:border-slate-800 space-y-1">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
+                    {displayName}
+                  </p>
+                  {!isAdmin && accountStatus === 'restricted' && (
+                    <span className="text-[11px] font-semibold text-amber-600 dark:text-amber-400">
+                      기능 제한
+                    </span>
+                  )}
+                </div>
                 {user?.email && (
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
                     {user.email}
                   </p>
                 )}
+                <p className="text-[11px] text-slate-600 dark:text-slate-300 tabular-nums pt-0.5">
+                  {isAdmin
+                    ? '관리자 계정 · AI 출제 코인 무제한'
+                    : `보유 코인 ${coins} · AI 출제 1회 10코인`}
+                </p>
               </div>
 
               {isAdmin && (
@@ -115,6 +149,18 @@ export const TopNav: React.FC<TopNavProps> = ({
                   관리자 페이지
                 </button>
               )}
+
+              <button
+                type="button"
+                onClick={() => {
+                  setMenuOpen(false);
+                  onOpenTutorial();
+                }}
+                className="w-full flex items-center gap-2.5 px-3.5 py-2.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
+              >
+                <HelpCircle className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+                사용 가이드 (튜토리얼)
+              </button>
 
               <button
                 type="button"

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   collection,
   deleteDoc,
@@ -11,15 +11,19 @@ import {
   setDoc,
   updateDoc,
   where,
+  writeBatch,
 } from 'firebase/firestore';
 import { OperationType, db, handleFirestoreError } from '../firebase';
 import { useAuth } from '../contexts/AuthContext';
 import type {
+  AccountStatus,
   AdminRole,
   AiInsight,
   BlankItem,
   BlankTest,
+  CoinTransaction,
   CommunityPost,
+  MissionKey,
   QnaAnswer,
   QnaCategory,
   QnaQuestion,
@@ -27,9 +31,21 @@ import type {
   StudyLog,
   SyncMetadataState,
   SystemMaintenanceConfig,
+  UserAccount,
   WrongNote,
 } from '../types';
 import { getLocalDateKey, sanitizeId } from '../utils/koreanNormalize';
+
+function buildDeterministicTxId(uid: string, missionKey: MissionKey, refId: string): string {
+  const cleanRef = sanitizeId(refId);
+  const raw = `tx_${sanitizeId(uid)}_${missionKey}_${cleanRef}`;
+  if (raw.length <= 120) return raw;
+  let hash = 0;
+  for (let i = 0; i < raw.length; i++) {
+    hash = ((hash << 5) - hash + raw.charCodeAt(i)) | 0;
+  }
+  return `${raw.slice(0, 108)}_${Math.abs(hash).toString(36)}`;
+}
 
 function getTimeMillis(ts: unknown): number {
   if (!ts) return 0;
@@ -103,8 +119,16 @@ const DEFAULT_MAINTENANCE_CONFIG: SystemMaintenanceConfig = {
 };
 
 export function useSyncedStudyData() {
-  const { user, authReady, emailVerified, profile, isAdmin, isPrimaryAdmin, recordStudyStreak } =
-    useAuth();
+  const {
+    user,
+    authReady,
+    emailVerified,
+    profile,
+    userAccount,
+    isAdmin,
+    isPrimaryAdmin,
+    recordStudyStreak,
+  } = useAuth();
   const [tests, setTests] = useState<BlankTest[]>([]);
   const [wrongNotes, setWrongNotes] = useState<WrongNote[]>([]);
   const [studyLogs, setStudyLogs] = useState<StudyLog[]>([]);
@@ -112,6 +136,16 @@ export function useSyncedStudyData() {
   const [allCommunityPosts, setAllCommunityPosts] = useState<CommunityPost[]>([]);
   const [allQnaQuestions, setAllQnaQuestions] = useState<QnaQuestion[]>([]);
   const [allQnaAnswers, setAllQnaAnswers] = useState<QnaAnswer[]>([]);
+  const [coinTransactions, setCoinTransactions] = useState<CoinTransaction[]>([]);
+  const [allUserAccounts, setAllUserAccounts] = useState<UserAccount[]>([]);
+  const [txLoaded, setTxLoaded] = useState(false);
+  const [qnaLoaded, setQnaLoaded] = useState(false);
+  const [lastRewardNotice, setLastRewardNotice] = useState<{
+    id: string;
+    message: string;
+    amount: number;
+  } | null>(null);
+  const processedQnaRewardsRef = useRef<Set<string>>(new Set());
   const [maintenanceConfig, setMaintenanceConfig] = useState<SystemMaintenanceConfig>(
     DEFAULT_MAINTENANCE_CONFIG
   );
@@ -139,6 +173,11 @@ export function useSyncedStudyData() {
       setAllCommunityPosts([]);
       setAllQnaQuestions([]);
       setAllQnaAnswers([]);
+      setCoinTransactions([]);
+      setAllUserAccounts([]);
+      setTxLoaded(false);
+      setQnaLoaded(false);
+      processedQnaRewardsRef.current.clear();
       setMaintenanceConfig(DEFAULT_MAINTENANCE_CONFIG);
       setMaintenanceDocExists(false);
       setAdminRoles([]);
@@ -259,6 +298,14 @@ export function useSyncedStudyData() {
       }
     );
 
+    let questionsDone = false;
+    let answersDone = false;
+    const markQnaReady = () => {
+      if (questionsDone && answersDone) {
+        setQnaLoaded(true);
+      }
+    };
+
     const qnaQuestionsQuery = isPrimaryAdmin
       ? query(collection(db, 'qnaQuestions'))
       : query(collection(db, 'qnaQuestions'), where('visibility', '==', 'public'));
@@ -268,6 +315,8 @@ export function useSyncedStudyData() {
         const list = snapshot.docs.map((d) => d.data() as QnaQuestion);
         list.sort((a, b) => getTimeMillis(b.createdAt) - getTimeMillis(a.createdAt));
         setAllQnaQuestions(list);
+        questionsDone = true;
+        markQnaReady();
       },
       (error) => {
         handleFirestoreError(error, OperationType.LIST, 'qnaQuestions');
@@ -287,13 +336,30 @@ export function useSyncedStudyData() {
           return ta - tb;
         });
         setAllQnaAnswers(list);
+        answersDone = true;
+        markQnaReady();
       },
       (error) => {
         handleFirestoreError(error, OperationType.LIST, 'qnaAnswers');
       }
     );
 
+    const txQuery = query(collection(db, 'coinTransactions'), where('ownerId', '==', user.uid));
+    const unsubTx = onSnapshot(
+      txQuery,
+      (snapshot) => {
+        const list = snapshot.docs.map((d) => d.data() as CoinTransaction);
+        list.sort((a, b) => getTimeMillis(b.createdAt) - getTimeMillis(a.createdAt));
+        setCoinTransactions(list);
+        setTxLoaded(true);
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.LIST, 'coinTransactions');
+      }
+    );
+
     let unsubAdmins: (() => void) | null = null;
+    let unsubAllAccounts: (() => void) | null = null;
     if (isPrimaryAdmin) {
       unsubAdmins = onSnapshot(
         collection(db, 'admins'),
@@ -304,8 +370,20 @@ export function useSyncedStudyData() {
           setAdminRoles([]);
         }
       );
+      unsubAllAccounts = onSnapshot(
+        collection(db, 'userAccounts'),
+        (snapshot) => {
+          const list = snapshot.docs.map((d) => d.data() as UserAccount);
+          list.sort((a, b) => getTimeMillis(b.updatedAt) - getTimeMillis(a.updatedAt));
+          setAllUserAccounts(list);
+        },
+        () => {
+          setAllUserAccounts([]);
+        }
+      );
     } else {
       setAdminRoles([]);
+      setAllUserAccounts([]);
     }
 
     return () => {
@@ -316,10 +394,209 @@ export function useSyncedStudyData() {
       unsubCommunity();
       unsubQnaQuestions();
       unsubQnaAnswers();
+      unsubTx();
       unsubMaintenance();
       if (unsubAdmins) unsubAdmins();
+      if (unsubAllAccounts) unsubAllAccounts();
     };
   }, [authReady, user, emailVerified, isPrimaryAdmin]);
+
+  const awardMissionCoins = async (
+    missionKey: MissionKey,
+    refId: string,
+    description: string
+  ): Promise<boolean> => {
+    if (!user || !emailVerified) return false;
+    const cleanRef = sanitizeId(refId);
+    if (!cleanRef) return false;
+    const txId = buildDeterministicTxId(user.uid, missionKey, cleanRef);
+    if (coinTransactions.some((t) => t.id === txId)) return false;
+
+    try {
+      const accountRef = doc(db, 'userAccounts', user.uid);
+      const accountSnap = await getDoc(accountRef);
+      if (!accountSnap.exists()) return false;
+      const accountData = accountSnap.data() as UserAccount;
+      if (accountData.accountStatus !== 'active') return false;
+
+      const txRef = doc(db, 'coinTransactions', txId);
+      const txSnap = await getDoc(txRef);
+      if (txSnap.exists()) return false;
+
+      const batch = writeBatch(db);
+      batch.set(txRef, {
+        id: txId,
+        ownerId: user.uid,
+        actorId: user.uid,
+        type: 'mission',
+        missionKey,
+        refId: cleanRef,
+        amount: 5,
+        description: description.trim().slice(0, 200) || '미션 달성 보상',
+        createdAt: serverTimestamp(),
+      });
+      batch.update(accountRef, {
+        coins: Math.min(1_000_000, Number(accountData.coins || 0) + 5),
+        lastTxId: txId,
+        updatedAt: serverTimestamp(),
+      });
+      await batch.commit();
+
+      setLastRewardNotice({
+        id: txId,
+        message: description.trim() || '미션 달성 보상',
+        amount: 5,
+      });
+      return true;
+    } catch (error) {
+      console.warn('Mission coin reward skipped:', error);
+      return false;
+    }
+  };
+
+  // Automatically grant +5 coins for "질문하고 답변받기" when any of user's questions receives a reply
+  useEffect(() => {
+    if (!authReady || !user || !emailVerified || !txLoaded || !qnaLoaded) return;
+    if (userAccount?.accountStatus !== 'active') return;
+
+    const myQuestions = allQnaQuestions.filter((q) => q.ownerId === user.uid);
+    for (const q of myQuestions) {
+      if (processedQnaRewardsRef.current.has(q.id)) continue;
+      const hasExternalReply = allQnaAnswers.some(
+        (a) => a.questionId === q.id && (a.ownerId !== user.uid || a.isAdminReply)
+      );
+      if (!hasExternalReply) continue;
+      const alreadyClaimed = coinTransactions.some(
+        (t) => t.missionKey === 'receive_qna_answer' && t.refId === q.id
+      );
+      if (alreadyClaimed) {
+        processedQnaRewardsRef.current.add(q.id);
+        continue;
+      }
+      processedQnaRewardsRef.current.add(q.id);
+      void awardMissionCoins('receive_qna_answer', q.id, '질문하고 답변받기 미션 완료');
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [authReady, user, emailVerified, txLoaded, qnaLoaded, userAccount?.accountStatus, allQnaQuestions, allQnaAnswers, coinTransactions]);
+
+  const spendAiCoins = async (description: string): Promise<boolean> => {
+    if (!user || !emailVerified) {
+      throw new Error('로그인이 필요합니다.');
+    }
+    if (isAdmin) {
+      return true;
+    }
+    const accountRef = doc(db, 'userAccounts', user.uid);
+    const accountSnap = await getDoc(accountRef);
+    if (!accountSnap.exists()) {
+      throw new Error('계정 코인 정보를 불러오는 중입니다. 잠시 후 다시 시도해 주세요.');
+    }
+    const accountData = accountSnap.data() as UserAccount;
+    if (accountData.accountStatus === 'suspended') {
+      throw new Error('이용이 정지된 계정입니다.');
+    }
+    if (accountData.accountStatus === 'restricted') {
+      throw new Error('현재 관리자에 의해 AI 문제 출제 및 커뮤니티 이용이 제한된 계정입니다.');
+    }
+    const currentCoins = Number(accountData.coins || 0);
+    if (currentCoins < 10) {
+      throw new Error('코인이 부족합니다. AI로 빈칸 테스트를 출제하려면 10코인이 필요합니다.');
+    }
+
+    const txId = `tx_ai_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    try {
+      const batch = writeBatch(db);
+      batch.set(doc(db, 'coinTransactions', txId), {
+        id: txId,
+        ownerId: user.uid,
+        actorId: user.uid,
+        type: 'ai_spend',
+        missionKey: 'ai_quiz',
+        refId: txId,
+        amount: -10,
+        description: description.trim().slice(0, 200) || 'AI 빈칸 테스트 출제 (10코인)',
+        createdAt: serverTimestamp(),
+      });
+      batch.update(accountRef, {
+        coins: currentCoins - 10,
+        lastTxId: txId,
+        updatedAt: serverTimestamp(),
+      });
+      await batch.commit();
+      return true;
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, `userAccounts/${user.uid}`);
+    }
+  };
+
+  const adminUpdateUserAccount = async (
+    targetUid: string,
+    updates: { coins?: number; accountStatus?: AccountStatus; reason?: string }
+  ) => {
+    if (!user || !isAdmin) throw new Error('관리자 권한이 필요합니다.');
+    const safeUid = sanitizeId(targetUid.trim());
+    if (!safeUid) throw new Error('유효한 사용자 UID가 아닙니다.');
+
+    const targetRef = doc(db, 'userAccounts', safeUid);
+    const targetSnap = await getDoc(targetRef);
+    if (!targetSnap.exists()) {
+      throw new Error('해당 사용자 계정 문서를 찾을 수 없습니다.');
+    }
+    const prev = targetSnap.data() as UserAccount;
+    const prevCoins = Number(prev.coins || 0);
+    const nextCoins =
+      typeof updates.coins === 'number'
+        ? Math.min(1_000_000, Math.max(0, Math.round(updates.coins)))
+        : prevCoins;
+    const nextStatus = updates.accountStatus ?? prev.accountStatus;
+
+    try {
+      const batch = writeBatch(db);
+      if (nextCoins !== prevCoins) {
+        const txId = `tx_adm_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+        batch.set(doc(db, 'coinTransactions', txId), {
+          id: txId,
+          ownerId: safeUid,
+          actorId: user.uid,
+          type: 'admin_adjust',
+          missionKey: 'admin_adjust',
+          refId: txId,
+          amount: nextCoins - prevCoins,
+          description:
+            (updates.reason || `관리자 코인 조정 (${prevCoins} → ${nextCoins})`)
+              .trim()
+              .slice(0, 200) || '관리자 코인 조정',
+          createdAt: serverTimestamp(),
+        });
+        batch.update(targetRef, {
+          coins: nextCoins,
+          accountStatus: nextStatus,
+          lastTxId: txId,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        batch.update(targetRef, {
+          accountStatus: nextStatus,
+          updatedAt: serverTimestamp(),
+        });
+      }
+      await batch.commit();
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `userAccounts/${safeUid}`);
+    }
+  };
+
+  const adminLookupUserAccount = async (targetUid: string): Promise<UserAccount | null> => {
+    if (!user || !isAdmin) throw new Error('관리자 권한이 필요합니다.');
+    const safeUid = sanitizeId(targetUid.trim());
+    if (!safeUid) return null;
+    try {
+      const snap = await getDoc(doc(db, 'userAccounts', safeUid));
+      return snap.exists() ? (snap.data() as UserAccount) : null;
+    } catch (error) {
+      handleFirestoreError(error, OperationType.GET, `userAccounts/${safeUid}`);
+    }
+  };
 
   const saveNewTest = async (params: {
     title: string;
@@ -424,8 +701,8 @@ export function useSyncedStudyData() {
     totalBlanks: number;
     correctCount: number;
     accuracy: number;
-  }) => {
-    if (!user) return;
+  }): Promise<string | null> => {
+    if (!user) return null;
     const id = `log_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
     const dateKey = getLocalDateKey();
     try {
@@ -444,6 +721,7 @@ export function useSyncedStudyData() {
         createdAt: serverTimestamp(),
       });
       await recordStudyStreak();
+      return id;
     } catch (error) {
       handleFirestoreError(error, OperationType.CREATE, `studyLogs/${id}`);
     }
@@ -967,6 +1245,7 @@ export function useSyncedStudyData() {
     if (!cleanBody) {
       throw new Error('답변 내용을 입력해 주세요.');
     }
+    const cleanQuestionId = sanitizeId(params.questionId);
     const authorName =
       (profile?.displayName || user.displayName || '학습자').trim().slice(0, 100) || '학습자';
     const isAdminReply = Boolean(params.asAdmin && isAdmin);
@@ -975,7 +1254,7 @@ export function useSyncedStudyData() {
     try {
       await setDoc(doc(db, 'qnaAnswers', id), {
         id,
-        questionId: sanitizeId(params.questionId),
+        questionId: cleanQuestionId,
         ownerId: user.uid,
         authorName,
         isAdminReply,
@@ -984,6 +1263,12 @@ export function useSyncedStudyData() {
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
+
+      const targetQ = allQnaQuestions.find((q) => q.id === cleanQuestionId);
+      if (targetQ && targetQ.ownerId !== user.uid) {
+        await awardMissionCoins('answer_qna', cleanQuestionId, '질문에 답변하기 미션 완료');
+      }
+
       return id;
     } catch (error) {
       handleFirestoreError(error, OperationType.CREATE, `qnaAnswers/${id}`);
@@ -1010,6 +1295,10 @@ export function useSyncedStudyData() {
     allQnaQuestions,
     qnaAnswers,
     allQnaAnswers,
+    coinTransactions,
+    allUserAccounts,
+    lastRewardNotice,
+    dismissRewardNotice: () => setLastRewardNotice(null),
     maintenanceConfig,
     adminRoles,
     loading,
@@ -1041,5 +1330,9 @@ export function useSyncedStudyData() {
     deleteQnaQuestion,
     createQnaAnswer,
     deleteQnaAnswer,
+    awardMissionCoins,
+    spendAiCoins,
+    adminUpdateUserAccount,
+    adminLookupUserAccount,
   };
 }

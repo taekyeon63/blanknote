@@ -6,7 +6,6 @@ import {
   sendEmailVerification,
   sendPasswordResetEmail,
   signInWithEmailAndPassword,
-  signInWithPopup,
   signOut,
   updateProfile,
 } from 'firebase/auth';
@@ -22,10 +21,9 @@ import {
   OperationType,
   auth,
   db,
-  googleProvider,
   handleFirestoreError,
 } from '../firebase';
-import type { UserProfile } from '../types';
+import type { UserAccount, UserProfile } from '../types';
 import { getLocalDateKey } from '../utils/koreanNormalize';
 
 interface AuthContextValue {
@@ -33,6 +31,8 @@ interface AuthContextValue {
   authReady: boolean;
   emailVerified: boolean;
   profile: UserProfile | null;
+  userAccount: UserAccount | null;
+  accountReady: boolean;
   isAdmin: boolean;
   isPrimaryAdmin: boolean;
   authError: string | null;
@@ -47,10 +47,10 @@ interface AuthContextValue {
   sendPasswordReset: (email: string) => Promise<void>;
   resendVerificationEmail: () => Promise<void>;
   refreshVerificationStatus: () => Promise<boolean>;
-  signInWithGoogle: () => Promise<void>;
   signOutUser: () => Promise<void>;
   updateDailyGoals: (minutes: number, blanks: number) => Promise<void>;
   recordStudyStreak: () => Promise<void>;
+  completeTutorial: () => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -99,6 +99,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [authReady, setAuthReady] = useState(false);
   const [verificationTick, setVerificationTick] = useState(0);
   const [profile, setProfile] = useState<UserProfile | null>(null);
+  const [userAccount, setUserAccount] = useState<UserAccount | null>(null);
+  const [accountReady, setAccountReady] = useState(false);
   const [hasAdminDoc, setHasAdminDoc] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
   const [signingIn, setSigningIn] = useState(false);
@@ -113,6 +115,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setAuthReady(true);
       if (!nextUser) {
         setProfile(null);
+        setUserAccount(null);
+        setAccountReady(false);
         setHasAdminDoc(false);
       }
     });
@@ -123,26 +127,27 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   useEffect(() => {
     if (!authReady || !user || !user.emailVerified) {
       setProfile(null);
+      setUserAccount(null);
+      setAccountReady(false);
       setHasAdminDoc(false);
       return;
     }
 
     let cancelled = false;
+    setAccountReady(false);
     const profilePath = `users/${user.uid}/profile/public`;
     const privatePath = `users/${user.uid}/private/info`;
+    const accountPath = `userAccounts/${user.uid}`;
+
+    const safeName =
+      (user.displayName || user.email?.split('@')[0] || '학습자').trim().slice(0, 100) || '학습자';
+    const safeEmail = (user.email || `${user.uid}@local.blanknote`).trim().slice(0, 200);
 
     const initUserDocs = async () => {
       try {
         const profileRef = doc(db, 'users', user.uid, 'profile', 'public');
         const profileSnap = await getDoc(profileRef);
         if (!profileSnap.exists()) {
-          const safeName = (
-            user.displayName ||
-            user.email?.split('@')[0] ||
-            '학습자'
-          )
-            .trim()
-            .slice(0, 100) || '학습자';
           await setDoc(profileRef, {
             ownerId: user.uid,
             displayName: safeName,
@@ -159,14 +164,30 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         if (!privateSnap.exists() && user.email) {
           await setDoc(privateRef, {
             ownerId: user.uid,
-            email: user.email.slice(0, 200),
+            email: safeEmail,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        }
+
+        const accountRef = doc(db, 'userAccounts', user.uid);
+        const accountSnap = await getDoc(accountRef);
+        if (!accountSnap.exists()) {
+          await setDoc(accountRef, {
+            id: user.uid,
+            ownerId: user.uid,
+            displayName: safeName,
+            email: safeEmail,
+            coins: 0,
+            accountStatus: 'active',
+            tutorialCompleted: false,
             createdAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
           });
         }
       } catch (error) {
         if (!cancelled && error instanceof Error && error.message.includes('permission')) {
-          handleFirestoreError(error, OperationType.WRITE, `${profilePath} | ${privatePath}`);
+          handleFirestoreError(error, OperationType.WRITE, `${profilePath} | ${privatePath} | ${accountPath}`);
         }
       }
 
@@ -185,7 +206,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     void initUserDocs();
 
     const profileRef = doc(db, 'users', user.uid, 'profile', 'public');
-    const unsub = onSnapshot(
+    const unsubProfile = onSnapshot(
       profileRef,
       (snap) => {
         if (snap.exists()) {
@@ -197,9 +218,25 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
     );
 
+    const accountRef = doc(db, 'userAccounts', user.uid);
+    const unsubAccount = onSnapshot(
+      accountRef,
+      (snap) => {
+        if (snap.exists()) {
+          setUserAccount(snap.data() as UserAccount);
+          setAccountReady(true);
+        }
+      },
+      (error) => {
+        setAccountReady(true);
+        handleFirestoreError(error, OperationType.GET, accountPath);
+      }
+    );
+
     return () => {
       cancelled = true;
-      unsub();
+      unsubProfile();
+      unsubAccount();
     };
   }, [authReady, user, verificationTick]);
 
@@ -292,25 +329,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return Boolean(updated?.emailVerified);
   };
 
-  const signInWithGoogle = async () => {
-    setAuthError(null);
-    setSigningIn(true);
-    try {
-      await signInWithPopup(auth, googleProvider);
-    } catch (error: unknown) {
-      const code =
-        typeof error === 'object' && error !== null && 'code' in error
-          ? String((error as { code?: unknown }).code || '')
-          : '';
-      const msg = error instanceof Error ? error.message : '';
-      if (code !== 'auth/popup-closed-by-user' && !msg.includes('popup-closed-by-user')) {
-        setAuthError(formatFirebaseAuthError(error));
-      }
-    } finally {
-      setSigningIn(false);
-    }
-  };
-
   const signOutUser = async () => {
     setAuthError(null);
     await signOut(auth);
@@ -356,6 +374,26 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
+  const completeTutorial = async () => {
+    if (!user || !user.emailVerified) return;
+    try {
+      if (typeof window !== 'undefined') {
+        localStorage.setItem(`blanknote_tutorial_done_${user.uid}`, '1');
+      }
+    } catch {
+      // ignore storage quota
+    }
+    const path = `userAccounts/${user.uid}`;
+    try {
+      await updateDoc(doc(db, 'userAccounts', user.uid), {
+        tutorialCompleted: true,
+        updatedAt: serverTimestamp(),
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, path);
+    }
+  };
+
   return (
     <AuthContext.Provider
       value={{
@@ -363,6 +401,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         authReady,
         emailVerified,
         profile,
+        userAccount,
+        accountReady,
         isAdmin,
         isPrimaryAdmin,
         authError,
@@ -373,10 +413,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         sendPasswordReset,
         resendVerificationEmail,
         refreshVerificationStatus,
-        signInWithGoogle,
         signOutUser,
         updateDailyGoals,
         recordStudyStreak,
+        completeTutorial,
       }}
     >
       {children}
