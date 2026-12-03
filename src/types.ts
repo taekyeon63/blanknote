@@ -191,6 +191,7 @@ export interface CoinTransaction {
   type: CoinTransactionType;
   missionKey: MissionKey | 'ai_quiz' | 'admin_adjust';
   refId: string;
+  dateKey?: string;
   amount: number;
   description: string;
   createdAt?: unknown;

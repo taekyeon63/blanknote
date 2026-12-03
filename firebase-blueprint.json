@@ -244,11 +244,12 @@
         "type": { "type": "string", "enum": ["mission", "ai_spend", "admin_adjust"] },
         "missionKey": { "type": "string", "enum": ["create_test", "answer_qna", "receive_qna_answer", "complete_study", "ai_quiz", "admin_adjust"] },
         "refId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "dateKey": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
         "amount": { "type": "integer" },
         "description": { "type": "string", "minLength": 1, "maxLength": 200 },
         "createdAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["id", "ownerId", "actorId", "type", "missionKey", "refId", "amount", "description", "createdAt"]
+      "required": ["id", "ownerId", "actorId", "type", "missionKey", "refId", "dateKey", "amount", "description", "createdAt"]
     }
   },
   "firestore": {

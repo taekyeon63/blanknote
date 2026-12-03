@@ -46,6 +46,7 @@ interface BatchUploadStudioProps {
   userCoins: number;
   isAdmin?: boolean;
   isRestricted?: boolean;
+  createMissionDoneToday?: boolean;
   aiDisabled?: boolean;
   localDisabled?: boolean;
   maintenanceMessage?: string;
@@ -147,6 +148,7 @@ export const BatchUploadStudio: React.FC<BatchUploadStudioProps> = ({
   userCoins,
   isAdmin = false,
   isRestricted = false,
+  createMissionDoneToday = false,
   aiDisabled = false,
   localDisabled = false,
   maintenanceMessage,
@@ -544,7 +546,9 @@ export const BatchUploadStudio: React.FC<BatchUploadStudioProps> = ({
         setNotice(
           isAdmin
             ? `관리자 무제한 모드로 AI ${normalizedItems.length}문항을 출제했습니다. (코인 차감 없음)`
-            : `10코인을 사용해 AI ${normalizedItems.length}문항을 출제했습니다. 아래에서 빈칸 위치·정답을 수정한 뒤 저장하면 미션 +5코인이 적립됩니다.`
+            : createMissionDoneToday
+            ? `10코인을 사용해 AI ${normalizedItems.length}문항을 출제했습니다. 아래에서 빈칸 위치·정답을 수정한 뒤 저장해 보세요.`
+            : `10코인을 사용해 AI ${normalizedItems.length}문항을 출제했습니다. 아래에서 빈칸 위치·정답을 수정한 뒤 저장하면 오늘 만들기 미션 +5코인이 적립됩니다.`
         );
       } catch (err: unknown) {
         setError(
@@ -914,8 +918,10 @@ export const BatchUploadStudio: React.FC<BatchUploadStudioProps> = ({
                           {isAdmin
                             ? '사진이나 본문을 올리면 AI가 문맥과 핵심 개념을 정밀하게 분석해 빈칸·실전 문제를 출제합니다.'
                             : !hasEnoughAiCoins
-                            ? '빈칸 만들기, 질문·답변 미션마다 +5코인씩 적립됩니다. 지금 바로 무료 사진·직접 모드를 이용할 수도 있습니다.'
-                            : '생성 성공 시에만 10코인이 차감되며, 저장 시 만들기 미션 +5코인이 다시 적립됩니다.'}
+                            ? '빈칸 만들기, 질문·답변 등 미션당 하루 1회 +5코인씩 적립됩니다. 지금 바로 무료 사진·직접 모드를 이용할 수도 있습니다.'
+                            : createMissionDoneToday
+                            ? '생성 성공 시에만 10코인이 차감됩니다. (오늘 만들기 미션 +5코인은 이미 수령 완료)'
+                            : '생성 성공 시에만 10코인이 차감되며, 오늘 첫 저장 시 만들기 미션 +5코인이 적립됩니다 (미션당 하루 1회).'}
                         </p>
                       </div>
                     </div>
@@ -1527,7 +1533,9 @@ export const BatchUploadStudio: React.FC<BatchUploadStudioProps> = ({
               </button>
 
               <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-                생성 후에도 단어를 클릭하거나 [괄호]를 옮겨 빈칸 위치·정답·힌트를 직접 수정한 뒤 저장할 수 있으며, 저장 시 만들기 미션 +5코인이 적립됩니다.
+                {createMissionDoneToday
+                  ? '생성 후에도 단어를 클릭하거나 [괄호]를 옮겨 빈칸 위치·정답·힌트를 직접 수정한 뒤 저장할 수 있습니다. (오늘 만들기 미션 완료)'
+                  : '생성 후에도 단어를 클릭하거나 [괄호]를 옮겨 빈칸 위치·정답·힌트를 직접 수정한 뒤 저장할 수 있으며, 오늘 첫 저장 시 만들기 미션 +5코인이 적립됩니다 (하루 1회).'}
               </p>
             </div>
           </div>

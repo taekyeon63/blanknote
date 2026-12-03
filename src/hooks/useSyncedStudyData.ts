@@ -36,15 +36,8 @@ import type {
 } from '../types';
 import { getLocalDateKey, sanitizeId } from '../utils/koreanNormalize';
 
-function buildDeterministicTxId(uid: string, missionKey: MissionKey, refId: string): string {
-  const cleanRef = sanitizeId(refId);
-  const raw = `tx_${sanitizeId(uid)}_${missionKey}_${cleanRef}`;
-  if (raw.length <= 120) return raw;
-  let hash = 0;
-  for (let i = 0; i < raw.length; i++) {
-    hash = ((hash << 5) - hash + raw.charCodeAt(i)) | 0;
-  }
-  return `${raw.slice(0, 108)}_${Math.abs(hash).toString(36)}`;
+function buildDailyMissionTxId(uid: string, missionKey: MissionKey, dateKey: string): string {
+  return `tx_${uid}_${missionKey}_${dateKey.trim()}`.slice(0, 128);
 }
 
 function getTimeMillis(ts: unknown): number {
@@ -53,6 +46,14 @@ function getTimeMillis(ts: unknown): number {
     return (ts as { toMillis: () => number }).toMillis();
   }
   return 0;
+}
+
+export function getTxDateKey(tx: Pick<CoinTransaction, 'dateKey' | 'createdAt'>): string {
+  if (tx.dateKey && /^\d{4}-\d{2}-\d{2}$/.test(tx.dateKey)) {
+    return tx.dateKey;
+  }
+  const ms = getTimeMillis(tx.createdAt);
+  return ms > 0 ? getLocalDateKey(new Date(ms)) : '';
 }
 
 function clampItems(items: BlankItem[]): BlankItem[] {
@@ -409,8 +410,15 @@ export function useSyncedStudyData() {
     if (!user || !emailVerified) return false;
     const cleanRef = sanitizeId(refId);
     if (!cleanRef) return false;
-    const txId = buildDeterministicTxId(user.uid, missionKey, cleanRef);
-    if (coinTransactions.some((t) => t.id === txId)) return false;
+    const todayKey = getLocalDateKey();
+    const txId = buildDailyMissionTxId(user.uid, missionKey, todayKey);
+    if (
+      coinTransactions.some(
+        (t) => t.id === txId || (t.missionKey === missionKey && getTxDateKey(t) === todayKey)
+      )
+    ) {
+      return false;
+    }
 
     try {
       const accountRef = doc(db, 'userAccounts', user.uid);
@@ -431,6 +439,7 @@ export function useSyncedStudyData() {
         type: 'mission',
         missionKey,
         refId: cleanRef,
+        dateKey: todayKey,
         amount: 5,
         description: description.trim().slice(0, 200) || '미션 달성 보상',
         createdAt: serverTimestamp(),
@@ -454,10 +463,16 @@ export function useSyncedStudyData() {
     }
   };
 
-  // Automatically grant +5 coins for "질문하고 답변받기" when any of user's questions receives a reply
+  // Automatically grant +5 coins for "질문하고 답변받기" once per day when any of user's questions receives a reply
   useEffect(() => {
     if (!authReady || !user || !emailVerified || !txLoaded || !qnaLoaded) return;
     if (userAccount?.accountStatus !== 'active') return;
+
+    const todayKey = getLocalDateKey();
+    const alreadyDoneToday = coinTransactions.some(
+      (t) => t.missionKey === 'receive_qna_answer' && getTxDateKey(t) === todayKey
+    );
+    if (alreadyDoneToday) return;
 
     const myQuestions = allQnaQuestions.filter((q) => q.ownerId === user.uid);
     for (const q of myQuestions) {
@@ -475,6 +490,7 @@ export function useSyncedStudyData() {
       }
       processedQnaRewardsRef.current.add(q.id);
       void awardMissionCoins('receive_qna_answer', q.id, '질문하고 답변받기 미션 완료');
+      break;
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [authReady, user, emailVerified, txLoaded, qnaLoaded, userAccount?.accountStatus, allQnaQuestions, allQnaAnswers, coinTransactions]);
@@ -513,6 +529,7 @@ export function useSyncedStudyData() {
         type: 'ai_spend',
         missionKey: 'ai_quiz',
         refId: txId,
+        dateKey: getLocalDateKey(),
         amount: -10,
         description: description.trim().slice(0, 200) || 'AI 빈칸 테스트 출제 (10코인)',
         createdAt: serverTimestamp(),
@@ -561,6 +578,7 @@ export function useSyncedStudyData() {
           type: 'admin_adjust',
           missionKey: 'admin_adjust',
           refId: txId,
+          dateKey: getLocalDateKey(),
           amount: nextCoins - prevCoins,
           description:
             (updates.reason || `관리자 코인 조정 (${prevCoins} → ${nextCoins})`)

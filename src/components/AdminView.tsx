@@ -66,6 +66,7 @@ interface AdminViewProps {
   onLookupUserAccount: (targetUid: string) => Promise<UserAccount | null>;
   onGrantAdmin: (uid: string, email: string) => Promise<void>;
   onRevokeAdmin: (uid: string) => Promise<void>;
+  onEnterUserPreview?: () => void;
 }
 
 export const AdminView: React.FC<AdminViewProps> = ({
@@ -91,6 +92,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
   onLookupUserAccount,
   onGrantAdmin,
   onRevokeAdmin,
+  onEnterUserPreview,
 }) => {
   const [globalMaintenance, setGlobalMaintenance] = useState(
     maintenanceConfig.globalMaintenance
@@ -366,12 +368,22 @@ export const AdminView: React.FC<AdminViewProps> = ({
           </p>
         </div>
 
-        <div className="flex items-center gap-4 text-xs text-slate-600 dark:text-slate-400 tabular-nums">
+        <div className="flex flex-wrap items-center gap-3 sm:gap-4 text-xs text-slate-600 dark:text-slate-400 tabular-nums">
           <span>활성 점검 {activeLocksCount}개</span>
           <span aria-hidden="true">·</span>
           <span>커뮤니티 공개 {publicCount}건</span>
           <span aria-hidden="true">·</span>
           <span>숨김 {hiddenCount}건</span>
+          {onEnterUserPreview && (
+            <button
+              type="button"
+              onClick={onEnterUserPreview}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 px-3 py-2 text-xs font-semibold text-slate-800 dark:text-slate-100 transition-colors min-h-[38px]"
+            >
+              <Eye className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+              이용자 시점으로 보기
+            </button>
+          )}
         </div>
       </div>
 

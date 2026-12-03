@@ -2,6 +2,7 @@ import React, { useState, useRef, useEffect } from 'react';
 import {
   ChevronDown,
   Coins,
+  Eye,
   HelpCircle,
   LogOut,
   Moon,
@@ -18,6 +19,9 @@ interface TopNavProps {
   isDark: boolean;
   onToggleTheme: () => void;
   isAdmin?: boolean;
+  canSwitchPreview?: boolean;
+  userPreviewMode?: boolean;
+  onToggleUserPreview?: () => void;
   coins?: number;
   accountStatus?: AccountStatus;
   onOpenTutorial: () => void;
@@ -37,6 +41,9 @@ export const TopNav: React.FC<TopNavProps> = ({
   isDark,
   onToggleTheme,
   isAdmin = false,
+  canSwitchPreview = false,
+  userPreviewMode = false,
+  onToggleUserPreview,
   coins = 0,
   accountStatus = 'active',
   onOpenTutorial,
@@ -147,6 +154,33 @@ export const TopNav: React.FC<TopNavProps> = ({
                 >
                   <ShieldCheck className="w-4 h-4 text-blue-600 dark:text-blue-400" />
                   관리자 페이지
+                </button>
+              )}
+
+              {canSwitchPreview && onToggleUserPreview && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    onToggleUserPreview();
+                  }}
+                  className={`w-full flex items-center gap-2.5 px-3.5 py-2.5 text-xs font-semibold transition-colors ${
+                    userPreviewMode
+                      ? 'text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/30'
+                      : 'text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  {userPreviewMode ? (
+                    <>
+                      <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                      관리자 시점으로 돌아가기
+                    </>
+                  ) : (
+                    <>
+                      <Eye className="w-4 h-4 text-slate-500 dark:text-slate-400" />
+                      이용자 시점으로 보기
+                    </>
+                  )}
                 </button>
               )}
 

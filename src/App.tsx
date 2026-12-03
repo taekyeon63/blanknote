@@ -3,6 +3,7 @@ import {
   Ban,
   CheckCircle2,
   Coins,
+  Eye,
   LogOut,
   MailCheck,
   RefreshCw,
@@ -12,8 +13,9 @@ import {
   X,
 } from 'lucide-react';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
-import { useSyncedStudyData } from './hooks/useSyncedStudyData';
-import type { AppView, BlankTest, CommunityPost } from './types';
+import { getTxDateKey, useSyncedStudyData } from './hooks/useSyncedStudyData';
+import { getLocalDateKey } from './utils/koreanNormalize';
+import type { AccountStatus, AppView, BlankTest, CommunityPost } from './types';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { AuthLanding } from './components/AuthLanding';
 import { TopNav } from './components/TopNav';
@@ -114,6 +116,9 @@ function MainAppShell() {
   const [resendingVerify, setResendingVerify] = useState(false);
   const [verifyNotice, setVerifyNotice] = useState<string | null>(null);
   const [verifyError, setVerifyError] = useState<string | null>(null);
+  const [userPreviewMode, setUserPreviewMode] = useState(false);
+  const [previewAccountStatus, setPreviewAccountStatus] = useState<AccountStatus>('active');
+  const [previewZeroCoins, setPreviewZeroCoins] = useState(false);
 
   const [isDark, setIsDark] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
@@ -287,35 +292,158 @@ function MainAppShell() {
     );
   }
 
-  // Global maintenance lock blocks non-admin users across the entire app
-  if (!isAdmin && maintenanceConfig.globalMaintenance) {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-slate-50 dark:bg-slate-950 p-6">
-        <div className="max-w-md w-full rounded-2xl border border-amber-200 dark:border-amber-900 bg-white dark:bg-slate-900 p-8 text-center space-y-5 shadow-sm">
-          <div className="mx-auto w-14 h-14 rounded-2xl bg-amber-100 dark:bg-amber-900/50 text-amber-700 dark:text-amber-300 flex items-center justify-center">
-            <Wrench className="w-7 h-7" />
+  const effectiveIsAdmin = isAdmin && !userPreviewMode;
+  const effectiveAccountStatus: AccountStatus =
+    isAdmin && userPreviewMode ? previewAccountStatus : userAccount?.accountStatus ?? 'active';
+  const effectiveCoins =
+    isAdmin && userPreviewMode && previewZeroCoins ? 0 : userAccount?.coins ?? 0;
+  const effectiveUserAccount = userAccount
+    ? {
+        ...userAccount,
+        coins: effectiveCoins,
+        accountStatus: effectiveAccountStatus,
+      }
+    : null;
+
+  const enterUserPreview = () => {
+    setUserPreviewMode(true);
+    setPreviewAccountStatus('active');
+    setPreviewZeroCoins(false);
+    if (activeView === 'admin') {
+      setActiveView('dashboard');
+    }
+  };
+
+  const exitUserPreview = (returnToAdmin = false) => {
+    setUserPreviewMode(false);
+    setPreviewAccountStatus('active');
+    setPreviewZeroCoins(false);
+    if (returnToAdmin && isAdmin) {
+      setActiveView('admin');
+    }
+  };
+
+  const adminPreviewBanner =
+    isAdmin && userPreviewMode ? (
+      <div className="bg-blue-600 text-white px-4 py-2 text-xs z-40">
+        <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex items-center gap-2 font-medium">
+            <Eye className="w-4 h-4 shrink-0" />
+            <span>이용자 시점으로 보는 중</span>
           </div>
-          <div className="space-y-2">
-            <h1 className="text-xl font-bold text-slate-900 dark:text-slate-100">
-              서비스 전체 점검 안내
-            </h1>
-            <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
-              {maintenanceConfig.maintenanceMessage ||
-                '안정적인 학습 환경을 위해 시스템 점검을 진행 중입니다. 잠시 후 다시 접속해 주세요.'}
-            </p>
-          </div>
-          <div className="flex flex-col sm:flex-row gap-2.5 pt-2">
+
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex rounded-lg bg-blue-700/80 p-0.5">
+              {(
+                [
+                  { id: 'active', label: '정상 계정' },
+                  { id: 'restricted', label: '기능 제한' },
+                  { id: 'suspended', label: '이용 정지' },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setPreviewAccountStatus(opt.id)}
+                  className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                    previewAccountStatus === opt.id
+                      ? 'bg-white text-blue-700'
+                      : 'text-blue-100 hover:text-white'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+
             <button
               type="button"
-              onClick={() => window.location.reload()}
-              className="flex-1 rounded-xl bg-blue-600 hover:bg-blue-700 text-white py-2.5 px-4 text-sm font-semibold min-h-[44px]"
+              onClick={() => setPreviewZeroCoins((v) => !v)}
+              className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                previewZeroCoins
+                  ? 'border-amber-200 bg-amber-300 text-slate-900'
+                  : 'border-blue-400/60 bg-blue-700/60 text-blue-50 hover:bg-blue-700'
+              }`}
             >
-              새로고침하여 확인
+              {previewZeroCoins ? '0코인 체험 중' : '0코인 체험'}
             </button>
+
+            <button
+              type="button"
+              onClick={() => exitUserPreview(true)}
+              className="rounded-lg bg-white text-blue-700 hover:bg-blue-50 px-3 py-1 text-[11px] font-bold transition-colors"
+            >
+              관리자 시점으로 돌아가기
+            </button>
+          </div>
+        </div>
+      </div>
+    ) : null;
+
+  // Global maintenance lock blocks non-admin users across the entire app
+  if (!effectiveIsAdmin && maintenanceConfig.globalMaintenance) {
+    return (
+      <div className="min-h-screen flex flex-col bg-slate-50 dark:bg-slate-950">
+        {adminPreviewBanner}
+        <div className="flex-1 flex items-center justify-center p-6">
+          <div className="max-w-md w-full rounded-2xl border border-amber-200 dark:border-amber-900 bg-white dark:bg-slate-900 p-8 text-center space-y-5 shadow-sm">
+            <div className="mx-auto w-14 h-14 rounded-2xl bg-amber-100 dark:bg-amber-900/50 text-amber-700 dark:text-amber-300 flex items-center justify-center">
+              <Wrench className="w-7 h-7" />
+            </div>
+            <div className="space-y-2">
+              <h1 className="text-xl font-bold text-slate-900 dark:text-slate-100">
+                서비스 전체 점검 안내
+              </h1>
+              <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+                {maintenanceConfig.maintenanceMessage ||
+                  '안정적인 학습 환경을 위해 시스템 점검을 진행 중입니다. 잠시 후 다시 접속해 주세요.'}
+              </p>
+            </div>
+            <div className="flex flex-col sm:flex-row gap-2.5 pt-2">
+              <button
+                type="button"
+                onClick={() => window.location.reload()}
+                className="flex-1 rounded-xl bg-blue-600 hover:bg-blue-700 text-white py-2.5 px-4 text-sm font-semibold min-h-[44px]"
+              >
+                새로고침하여 확인
+              </button>
+              <button
+                type="button"
+                onClick={() => void signOutUser()}
+                className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 px-4 py-2.5 text-sm font-medium text-slate-700 dark:text-slate-200 min-h-[44px]"
+              >
+                <LogOut className="w-4 h-4" />
+                로그아웃
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // Suspended account lock blocks non-admin users
+  if (!effectiveIsAdmin && effectiveAccountStatus === 'suspended') {
+    return (
+      <div className="min-h-screen flex flex-col bg-slate-50 dark:bg-slate-950">
+        {adminPreviewBanner}
+        <div className="flex-1 flex items-center justify-center p-6">
+          <div className="max-w-md w-full rounded-2xl border border-red-200 dark:border-red-900 bg-white dark:bg-slate-900 p-8 text-center space-y-5 shadow-sm">
+            <div className="mx-auto w-14 h-14 rounded-2xl bg-red-100 dark:bg-red-950/60 text-red-600 dark:text-red-400 flex items-center justify-center">
+              <Ban className="w-7 h-7" />
+            </div>
+            <div className="space-y-2">
+              <h1 className="text-xl font-bold text-slate-900 dark:text-slate-100">
+                계정 이용 정지 안내
+              </h1>
+              <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+                관리자에 의해 현재 계정의 서비스 이용이 정지되었습니다. 문의 사항이 있다면 관리자에게 연락해 주세요.
+              </p>
+            </div>
             <button
               type="button"
               onClick={() => void signOutUser()}
-              className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 px-4 py-2.5 text-sm font-medium text-slate-700 dark:text-slate-200 min-h-[44px]"
+              className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 px-4 py-2.5 text-sm font-semibold text-slate-700 dark:text-slate-200 min-h-[44px]"
             >
               <LogOut className="w-4 h-4" />
               로그아웃
@@ -326,36 +454,7 @@ function MainAppShell() {
     );
   }
 
-  // Suspended account lock blocks non-admin users
-  if (!isAdmin && userAccount?.accountStatus === 'suspended') {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-slate-50 dark:bg-slate-950 p-6">
-        <div className="max-w-md w-full rounded-2xl border border-red-200 dark:border-red-900 bg-white dark:bg-slate-900 p-8 text-center space-y-5 shadow-sm">
-          <div className="mx-auto w-14 h-14 rounded-2xl bg-red-100 dark:bg-red-950/60 text-red-600 dark:text-red-400 flex items-center justify-center">
-            <Ban className="w-7 h-7" />
-          </div>
-          <div className="space-y-2">
-            <h1 className="text-xl font-bold text-slate-900 dark:text-slate-100">
-              계정 이용 정지 안내
-            </h1>
-            <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
-              관리자에 의해 현재 계정의 서비스 이용이 정지되었습니다. 문의 사항이 있다면 관리자에게 연락해 주세요.
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={() => void signOutUser()}
-            className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 px-4 py-2.5 text-sm font-semibold text-slate-700 dark:text-slate-200 min-h-[44px]"
-          >
-            <LogOut className="w-4 h-4" />
-            로그아웃
-          </button>
-        </div>
-      </div>
-    );
-  }
-
-  const isRestrictedUser = !isAdmin && userAccount?.accountStatus === 'restricted';
+  const isRestrictedUser = !effectiveIsAdmin && effectiveAccountStatus === 'restricted';
   const activeTest = tests.find((t) => t.id === selectedTestId) || null;
   const activeWrongCount = wrongNotes.filter((n) => n.status === 'active').length;
   const hasAnyMaintenanceFlag =
@@ -393,6 +492,7 @@ function MainAppShell() {
 
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col">
+      {adminPreviewBanner}
       <TopNav
         activeView={navActiveView}
         onNavigate={(view) => {
@@ -401,14 +501,17 @@ function MainAppShell() {
         }}
         isDark={isDark}
         onToggleTheme={() => setIsDark((d) => !d)}
-        isAdmin={isAdmin}
-        coins={userAccount?.coins ?? 0}
-        accountStatus={userAccount?.accountStatus ?? 'active'}
+        isAdmin={effectiveIsAdmin}
+        canSwitchPreview={isAdmin}
+        userPreviewMode={userPreviewMode}
+        onToggleUserPreview={() => (userPreviewMode ? exitUserPreview(false) : enterUserPreview())}
+        coins={effectiveCoins}
+        accountStatus={effectiveAccountStatus}
         onOpenTutorial={() => setTutorialOpen(true)}
       />
 
       <main className="flex-1 w-full px-4 sm:px-6 pt-6 pb-24 md:pb-12">
-        {isAdmin && hasAnyMaintenanceFlag && (
+        {effectiveIsAdmin && hasAnyMaintenanceFlag && (
           <div className="max-w-7xl mx-auto mb-5 rounded-xl border border-amber-200 dark:border-amber-900 bg-amber-50 dark:bg-amber-950/35 px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs text-amber-900 dark:text-amber-200">
             <div className="flex items-center gap-2">
               <ShieldCheck className="w-4 h-4 shrink-0" />
@@ -440,8 +543,8 @@ function MainAppShell() {
         {activeView === 'dashboard' && (
           <DashboardView
             profile={profile}
-            userAccount={userAccount}
-            isAdmin={isAdmin}
+            userAccount={effectiveUserAccount}
+            isAdmin={effectiveIsAdmin}
             tests={tests}
             wrongNotes={wrongNotes}
             studyLogs={studyLogs}
@@ -468,11 +571,14 @@ function MainAppShell() {
         {activeView === 'create' && (
           <BatchUploadStudio
             wrongNotes={wrongNotes}
-            userCoins={userAccount?.coins ?? 0}
-            isAdmin={isAdmin}
+            userCoins={effectiveCoins}
+            isAdmin={effectiveIsAdmin}
             isRestricted={isRestrictedUser}
-            aiDisabled={!isAdmin && maintenanceConfig.disableAiQuiz}
-            localDisabled={!isAdmin && maintenanceConfig.disableLocalCreate}
+            createMissionDoneToday={coinTransactions.some(
+              (t) => t.missionKey === 'create_test' && getTxDateKey(t) === getLocalDateKey()
+            )}
+            aiDisabled={!effectiveIsAdmin && maintenanceConfig.disableAiQuiz}
+            localDisabled={!effectiveIsAdmin && maintenanceConfig.disableLocalCreate}
             maintenanceMessage={maintenanceConfig.maintenanceMessage}
             onSpendAiCoins={spendAiCoins}
             onSaveTest={saveNewTest}
@@ -492,7 +598,7 @@ function MainAppShell() {
           <TestLibraryView
             tests={tests}
             loading={loading}
-            studyDisabled={!isAdmin && maintenanceConfig.disableStudy}
+            studyDisabled={!effectiveIsAdmin && maintenanceConfig.disableStudy}
             onStartStudy={handleStartStudy}
             onShare={(t) => setShareTargetTest(t)}
             onEditItems={(t) => setEditingFullTest(t)}
@@ -511,7 +617,7 @@ function MainAppShell() {
         {activeView === 'wrong-notes' && (
           <WrongNotesView
             wrongNotes={wrongNotes}
-            aiDisabled={!isAdmin && maintenanceConfig.disableAiQuiz}
+            aiDisabled={!effectiveIsAdmin && maintenanceConfig.disableAiQuiz}
             maintenanceMessage={maintenanceConfig.maintenanceMessage}
             onReviewAttempt={reviewWrongNoteAttempt}
             onToggleStatus={toggleWrongNoteStatus}
@@ -544,7 +650,7 @@ function MainAppShell() {
         )}
 
         {activeView === 'community' &&
-          (!isAdmin && maintenanceConfig.disableCommunity ? (
+          (!effectiveIsAdmin && maintenanceConfig.disableCommunity ? (
             <div className="max-w-xl mx-auto rounded-2xl border border-amber-200 dark:border-amber-900 bg-white dark:bg-slate-900 p-8 text-center space-y-3">
               <div className="mx-auto w-12 h-12 rounded-2xl bg-amber-100 dark:bg-amber-900/50 text-amber-700 dark:text-amber-300 flex items-center justify-center">
                 <Wrench className="w-6 h-6" />
@@ -571,7 +677,7 @@ function MainAppShell() {
               qnaQuestions={qnaQuestions}
               qnaAnswers={qnaAnswers}
               currentUserId={user.uid}
-              isAdmin={isAdmin}
+              isAdmin={effectiveIsAdmin}
               activeTab={communityTab}
               onTabChange={setCommunityTab}
               loading={loading}
@@ -609,7 +715,7 @@ function MainAppShell() {
           />
         )}
 
-        {activeView === 'admin' && isAdmin && (
+        {activeView === 'admin' && effectiveIsAdmin && (
           <AdminView
             currentUserId={user.uid}
             isPrimaryAdmin={isPrimaryAdmin}
@@ -633,11 +739,12 @@ function MainAppShell() {
             onLookupUserAccount={adminLookupUserAccount}
             onGrantAdmin={grantAdminRole}
             onRevokeAdmin={revokeAdminRole}
+            onEnterUserPreview={enterUserPreview}
           />
         )}
 
         {activeView === 'study' &&
-          (!isAdmin && maintenanceConfig.disableStudy ? (
+          (!effectiveIsAdmin && maintenanceConfig.disableStudy ? (
             <div className="max-w-xl mx-auto rounded-2xl border border-amber-200 dark:border-amber-900 bg-white dark:bg-slate-900 p-8 text-center space-y-3">
               <div className="mx-auto w-12 h-12 rounded-2xl bg-amber-100 dark:bg-amber-900/50 text-amber-700 dark:text-amber-300 flex items-center justify-center">
                 <Wrench className="w-6 h-6" />
@@ -787,7 +894,7 @@ function MainAppShell() {
               ) || null
             : null
         }
-        communityDisabled={(!isAdmin && maintenanceConfig.disableCommunity) || isRestrictedUser}
+        communityDisabled={(!effectiveIsAdmin && maintenanceConfig.disableCommunity) || isRestrictedUser}
         maintenanceMessage={
           isRestrictedUser
             ? '현재 계정은 관리자에 의해 커뮤니티 게시가 제한된 상태입니다.'
@@ -813,7 +920,7 @@ function MainAppShell() {
 
       <TutorialModal
         open={tutorialOpen}
-        isAdmin={isAdmin}
+        isAdmin={effectiveIsAdmin}
         onClose={() => setTutorialOpen(false)}
         onComplete={handleFinishTutorial}
       />

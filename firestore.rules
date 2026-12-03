@@ -45,6 +45,11 @@ service cloud.firestore {
       return val is string && val.size() == 10 && val.matches('^\\d{4}-\\d{2}-\\d{2}$');
     }
 
+    function isNearServerDate(dateKey) {
+      return timestamp.date(int(dateKey[0:4]), int(dateKey[5:7]), int(dateKey[8:10])) >= request.time - duration.value(38, 'h')
+        && timestamp.date(int(dateKey[0:4]), int(dateKey[5:7]), int(dateKey[8:10])) <= request.time + duration.value(14, 'h');
+    }
+
     function isCommunityMaintenanceActive() {
       return exists(/databases/$(database)/documents/systemSettings/maintenance)
         && (
@@ -132,6 +137,7 @@ service cloud.firestore {
         && data.missionKey in ['create_test', 'answer_qna', 'receive_qna_answer', 'complete_study', 'ai_quiz', 'admin_adjust']
         && data.refId is string
         && isValidId(data.refId)
+        && isValidDateKey(data.dateKey)
         && data.amount is int
         && data.amount >= -1000000
         && data.amount <= 1000000
@@ -529,8 +535,8 @@ service cloud.firestore {
       allow list: if isSignedIn() && (resource.data.ownerId == request.auth.uid || isAdminEmail());
       allow create: if isSignedInVerified()
         && isValidId(txId)
-        && incoming().keys().hasAll(['id', 'ownerId', 'actorId', 'type', 'missionKey', 'refId', 'amount', 'description', 'createdAt'])
-        && incoming().keys().hasOnly(['id', 'ownerId', 'actorId', 'type', 'missionKey', 'refId', 'amount', 'description', 'createdAt'])
+        && incoming().keys().hasAll(['id', 'ownerId', 'actorId', 'type', 'missionKey', 'refId', 'dateKey', 'amount', 'description', 'createdAt'])
+        && incoming().keys().hasOnly(['id', 'ownerId', 'actorId', 'type', 'missionKey', 'refId', 'dateKey', 'amount', 'description', 'createdAt'])
         && isValidCoinTransaction(incoming(), txId)
         && incoming().createdAt == request.time
         && (
@@ -547,6 +553,8 @@ service cloud.firestore {
             && !isAccountSuspended()
             && incoming().type == 'mission'
             && incoming().amount == 5
+            && txId == ('tx_' + request.auth.uid + '_' + incoming().missionKey + '_' + incoming().dateKey)
+            && isNearServerDate(incoming().dateKey)
             && (
               (
                 incoming().missionKey == 'create_test'

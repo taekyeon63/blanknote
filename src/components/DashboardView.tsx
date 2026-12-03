@@ -18,6 +18,7 @@ import type {
   WrongNote,
 } from '../types';
 import { getLocalDateKey } from '../utils/koreanNormalize';
+import { getTxDateKey } from '../hooks/useSyncedStudyData';
 
 interface DashboardViewProps {
   profile: UserProfile | null;
@@ -176,30 +177,43 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const blankPct = Math.min(100, Math.round((metrics.todayBlanks / goalBlanks) * 100));
 
   const missionSummary = useMemo(() => {
-    const createCount = coinTransactions.filter((t) => t.missionKey === 'create_test').length;
-    const receiveCount = coinTransactions.filter((t) => t.missionKey === 'receive_qna_answer').length;
-    const answerCount = coinTransactions.filter((t) => t.missionKey === 'answer_qna').length;
-    const studyCount = coinTransactions.filter((t) => t.missionKey === 'complete_study').length;
+    const createTxs = coinTransactions.filter((t) => t.missionKey === 'create_test');
+    const receiveTxs = coinTransactions.filter((t) => t.missionKey === 'receive_qna_answer');
+    const answerTxs = coinTransactions.filter((t) => t.missionKey === 'answer_qna');
+    const studyTxs = coinTransactions.filter((t) => t.missionKey === 'complete_study');
 
-    const unclaimedAnsweredQuestion = qnaQuestions.find((q) => {
-      if (q.ownerId !== currentUserId) return false;
-      const hasExternalReply = qnaAnswers.some(
-        (a) => a.questionId === q.id && (a.ownerId !== currentUserId || a.isAdminReply)
-      );
-      if (!hasExternalReply) return false;
-      return !coinTransactions.some(
-        (t) => t.missionKey === 'receive_qna_answer' && t.refId === q.id
-      );
-    });
+    const createToday = createTxs.some((t) => getTxDateKey(t) === todayKey);
+    const receiveToday = receiveTxs.some((t) => getTxDateKey(t) === todayKey);
+    const answerToday = answerTxs.some((t) => getTxDateKey(t) === todayKey);
+    const studyToday = studyTxs.some((t) => getTxDateKey(t) === todayKey);
+
+    const todayCompletedCount =
+      Number(createToday) + Number(receiveToday) + Number(answerToday) + Number(studyToday);
+
+    const unclaimedAnsweredQuestion = receiveToday
+      ? undefined
+      : qnaQuestions.find((q) => {
+          if (q.ownerId !== currentUserId) return false;
+          const hasExternalReply = qnaAnswers.some(
+            (a) => a.questionId === q.id && (a.ownerId !== currentUserId || a.isAdminReply)
+          );
+          if (!hasExternalReply) return false;
+          return !receiveTxs.some((t) => t.refId === q.id);
+        });
 
     return {
-      createCount,
-      receiveCount,
-      answerCount,
-      studyCount,
+      createCount: createTxs.length,
+      receiveCount: receiveTxs.length,
+      answerCount: answerTxs.length,
+      studyCount: studyTxs.length,
+      createToday,
+      receiveToday,
+      answerToday,
+      studyToday,
+      todayCompletedCount,
       unclaimedAnsweredQuestion,
     };
-  }, [coinTransactions, qnaQuestions, qnaAnswers, currentUserId]);
+  }, [coinTransactions, qnaQuestions, qnaAnswers, currentUserId, todayKey]);
 
   const currentCoins = userAccount?.coins ?? 0;
 
@@ -597,11 +611,16 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-5">
             <div className="flex items-start justify-between gap-3">
               <div>
-                <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
-                  미션 · 코인 현황
-                </h2>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+                    미션 · 코인 현황
+                  </h2>
+                  <span className="text-xs font-semibold text-blue-600 dark:text-blue-400 tabular-nums">
+                    오늘 {missionSummary.todayCompletedCount} / 4 완료
+                  </span>
+                </div>
                 <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
-                  AI 빈칸 테스트 1회 출제 = 10코인 · 미션 완료마다 +5코인 적립
+                  AI 빈칸 테스트 1회 출제 = 10코인 · 미션당 하루 1회 +5코인 적립 (최대 20코인/일)
                 </p>
               </div>
               <Coins className="w-5 h-5 text-amber-500 shrink-0" />
@@ -627,37 +646,51 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               <div className="py-3 flex items-center justify-between gap-3">
                 <div className="min-w-0">
                   <p className="text-sm font-medium text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
-                    {missionSummary.createCount > 0 && (
+                    {missionSummary.createToday && (
                       <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
                     )}
                     빈칸 테스트 만들기
                   </p>
                   <p className="text-xs text-slate-500 dark:text-slate-400 tabular-nums mt-0.5">
-                    +5코인 · 달성 {missionSummary.createCount}회
+                    {missionSummary.createToday
+                      ? `오늘 완료 (+5코인 적립됨 · 누적 ${missionSummary.createCount}회)`
+                      : `+5코인 · 오늘 0/1 (누적 ${missionSummary.createCount}회)`}
                   </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={onGoCreate}
-                  className="rounded-lg border border-slate-200 dark:border-slate-700 px-3 py-1.5 text-xs font-semibold text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/40 shrink-0 whitespace-nowrap"
-                >
-                  만들기
-                </button>
+                {missionSummary.createToday ? (
+                  <span className="rounded-lg border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 px-3 py-1.5 text-xs font-semibold text-emerald-700 dark:text-emerald-300 shrink-0 whitespace-nowrap">
+                    오늘 완료
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={onGoCreate}
+                    className="rounded-lg border border-slate-200 dark:border-slate-700 px-3 py-1.5 text-xs font-semibold text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/40 shrink-0 whitespace-nowrap"
+                  >
+                    만들기
+                  </button>
+                )}
               </div>
 
               <div className="py-3 flex items-center justify-between gap-3">
                 <div className="min-w-0">
                   <p className="text-sm font-medium text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
-                    {missionSummary.receiveCount > 0 && (
+                    {missionSummary.receiveToday && (
                       <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
                     )}
                     질문하고 답변받기
                   </p>
                   <p className="text-xs text-slate-500 dark:text-slate-400 tabular-nums mt-0.5">
-                    +5코인 · 달성 {missionSummary.receiveCount}회
+                    {missionSummary.receiveToday
+                      ? `오늘 완료 (+5코인 적립됨 · 누적 ${missionSummary.receiveCount}회)`
+                      : `+5코인 · 오늘 0/1 (누적 ${missionSummary.receiveCount}회)`}
                   </p>
                 </div>
-                {missionSummary.unclaimedAnsweredQuestion && onClaimQnaReward ? (
+                {missionSummary.receiveToday ? (
+                  <span className="rounded-lg border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 px-3 py-1.5 text-xs font-semibold text-emerald-700 dark:text-emerald-300 shrink-0 whitespace-nowrap">
+                    오늘 완료
+                  </span>
+                ) : missionSummary.unclaimedAnsweredQuestion && onClaimQnaReward ? (
                   <button
                     type="button"
                     disabled={claimingQId === missionSummary.unclaimedAnsweredQuestion.id}
@@ -689,43 +722,59 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               <div className="py-3 flex items-center justify-between gap-3">
                 <div className="min-w-0">
                   <p className="text-sm font-medium text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
-                    {missionSummary.answerCount > 0 && (
+                    {missionSummary.answerToday && (
                       <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
                     )}
                     다른 사람 질문에 답변하기
                   </p>
                   <p className="text-xs text-slate-500 dark:text-slate-400 tabular-nums mt-0.5">
-                    +5코인 · 달성 {missionSummary.answerCount}회
+                    {missionSummary.answerToday
+                      ? `오늘 완료 (+5코인 적립됨 · 누적 ${missionSummary.answerCount}회)`
+                      : `+5코인 · 오늘 0/1 (누적 ${missionSummary.answerCount}회)`}
                   </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={onGoQna}
-                  className="rounded-lg border border-slate-200 dark:border-slate-700 px-3 py-1.5 text-xs font-semibold text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/40 shrink-0 whitespace-nowrap"
-                >
-                  답변하기
-                </button>
+                {missionSummary.answerToday ? (
+                  <span className="rounded-lg border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 px-3 py-1.5 text-xs font-semibold text-emerald-700 dark:text-emerald-300 shrink-0 whitespace-nowrap">
+                    오늘 완료
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={onGoQna}
+                    className="rounded-lg border border-slate-200 dark:border-slate-700 px-3 py-1.5 text-xs font-semibold text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/40 shrink-0 whitespace-nowrap"
+                  >
+                    답변하기
+                  </button>
+                )}
               </div>
 
               <div className="py-3 flex items-center justify-between gap-3">
                 <div className="min-w-0">
                   <p className="text-sm font-medium text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
-                    {missionSummary.studyCount > 0 && (
+                    {missionSummary.studyToday && (
                       <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
                     )}
                     테스트 · 오답 복습 완료하기
                   </p>
                   <p className="text-xs text-slate-500 dark:text-slate-400 tabular-nums mt-0.5">
-                    +5코인 · 달성 {missionSummary.studyCount}회
+                    {missionSummary.studyToday
+                      ? `오늘 완료 (+5코인 적립됨 · 누적 ${missionSummary.studyCount}회)`
+                      : `+5코인 · 오늘 0/1 (누적 ${missionSummary.studyCount}회)`}
                   </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={onGoWrongNotes}
-                  className="rounded-lg border border-slate-200 dark:border-slate-700 px-3 py-1.5 text-xs font-semibold text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/40 shrink-0 whitespace-nowrap"
-                >
-                  복습하기
-                </button>
+                {missionSummary.studyToday ? (
+                  <span className="rounded-lg border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 px-3 py-1.5 text-xs font-semibold text-emerald-700 dark:text-emerald-300 shrink-0 whitespace-nowrap">
+                    오늘 완료
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={onGoWrongNotes}
+                    className="rounded-lg border border-slate-200 dark:border-slate-700 px-3 py-1.5 text-xs font-semibold text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/40 shrink-0 whitespace-nowrap"
+                  >
+                    복습하기
+                  </button>
+                )}
               </div>
             </div>
 
