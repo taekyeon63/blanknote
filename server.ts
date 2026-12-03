@@ -11,8 +11,92 @@ const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT || 3000);
 
+type AiEngineId =
+  | "auto"
+  | "specialized"
+  | "gemini"
+  | "gemini_lite"
+  | "upstage"
+  | "openai"
+  | "claude"
+  | "groq";
+
+interface AiProviderStatus {
+  id: AiEngineId;
+  label: string;
+  badge?: string;
+  available: boolean;
+  description: string;
+}
+
+function getEnvKey(name: string): string {
+  return String(process.env[name] || "").trim();
+}
+
+function getAvailableAiProviders(): AiProviderStatus[] {
+  const hasGemini = Boolean(getEnvKey("GEMINI_API_KEY"));
+  const hasOpenAI = Boolean(getEnvKey("OPENAI_API_KEY"));
+  const hasAnthropic = Boolean(getEnvKey("ANTHROPIC_API_KEY"));
+  const hasUpstage = Boolean(getEnvKey("UPSTAGE_API_KEY"));
+  const hasGroq = Boolean(getEnvKey("GROQ_API_KEY"));
+  const anyCloud = hasGemini || hasOpenAI || hasAnthropic || hasUpstage || hasGroq;
+
+  return [
+    {
+      id: "auto",
+      label: "자동 최적 전환",
+      badge: "추천",
+      available: anyCloud,
+      description: "오류·혼잡 시 다른 AI와 2단계 특화 엔진으로 자동 전환해 안정적으로 출제합니다.",
+    },
+    {
+      id: "specialized",
+      label: "글자 인식·빈칸 특화",
+      badge: "2단계 정밀",
+      available: anyCloud,
+      description: "1단계 사진 글자 정밀 판독 후 2단계 빈칸·시험 출제로 오타와 JSON 오류를 줄입니다.",
+    },
+    {
+      id: "gemini_lite",
+      label: "고속 경량 AI",
+      available: hasGemini,
+      description: "빠른 응답과 여유로운 처리량으로 지연·오류를 최소화합니다.",
+    },
+    {
+      id: "gemini",
+      label: "정밀 분석 AI",
+      available: hasGemini,
+      description: "복잡한 지문·수능형 보기를 정교하게 분석해 출제합니다.",
+    },
+    {
+      id: "upstage",
+      label: "Upstage 한국어 문서 특화",
+      available: hasUpstage,
+      description: "한국어 학습지 OCR(Document Parse) + Solar 모델 특화 파이프라인입니다.",
+    },
+    {
+      id: "openai",
+      label: "OpenAI (GPT)",
+      available: hasOpenAI,
+      description: "GPT 비전·문맥 출제 엔진입니다.",
+    },
+    {
+      id: "claude",
+      label: "Claude (Anthropic)",
+      available: hasAnthropic,
+      description: "정교한 지문 독해 및 서술형 출제 엔진입니다.",
+    },
+    {
+      id: "groq",
+      label: "Groq 초고속 엔진",
+      available: hasGroq,
+      description: "초고속 추론 엔진으로 빠르게 빈칸을 생성합니다.",
+    },
+  ];
+}
+
 function getAiClient(): GoogleGenAI {
-  const apiKey = process.env.GEMINI_API_KEY;
+  const apiKey = getEnvKey("GEMINI_API_KEY");
   if (!apiKey) {
     throw new Error("AI 서비스 연결 키(GEMINI_API_KEY)가 설정되지 않았습니다. Settings > Secrets 패널을 확인해 주세요.");
   }
@@ -36,7 +120,7 @@ let lastAiStartMs = 0;
 function enqueueAiCall<T>(task: () => Promise<T>): Promise<T> {
   const next = aiQueueTail.then(async () => {
     const now = Date.now();
-    const waitMs = Math.max(0, 350 - (now - lastAiStartMs));
+    const waitMs = Math.max(0, 280 - (now - lastAiStartMs));
     if (waitMs > 0) {
       await sleep(waitMs);
     }
@@ -62,14 +146,14 @@ function getErrorText(err: unknown): string {
 
 function isRetryableAiError(err: unknown): boolean {
   const msg = getErrorText(err);
-  return /429|RESOURCE_EXHAUSTED|rate.?limit|503|UNAVAILABLE|502|504|500|INTERNAL|DEADLINE_EXCEEDED|ECONNRESET|ETIMEDOUT|fetch failed|overloaded|try again/i.test(
+  return /429|RESOURCE_EXHAUSTED|rate.?limit|503|UNAVAILABLE|502|504|500|INTERNAL|DEADLINE_EXCEEDED|ECONNRESET|ETIMEDOUT|fetch failed|overloaded|try again|AbortError|TimeoutError/i.test(
     msg
   );
 }
 
 async function callGeminiWithRetry<T>(
   operation: () => Promise<T>,
-  maxAttempts = 4
+  maxAttempts = 2
 ): Promise<T> {
   let lastErr: unknown;
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
@@ -84,11 +168,12 @@ async function callGeminiWithRetry<T>(
       const retrySecMatch = msg.match(/retry in\s+(\d+(?:\.\d+)?)s/i);
       const suggestedMs = retrySecMatch ? Math.ceil(Number(retrySecMatch[1]) * 1000) : 0;
       const backoffMs = Math.min(
-        10000,
-        Math.max(suggestedMs, 1400 * Math.pow(2, attempt)) + Math.floor(Math.random() * 400)
+        4500,
+        Math.max(suggestedMs > 4500 ? 1200 : suggestedMs, 1100 * (attempt + 1)) +
+          Math.floor(Math.random() * 350)
       );
       console.warn(
-        `Gemini transient error (attempt ${attempt + 1}/${maxAttempts}), retrying in ${backoffMs}ms`
+        `AI transient error (attempt ${attempt + 1}/${maxAttempts}), retrying in ${backoffMs}ms`
       );
       await sleep(backoffMs);
     }
@@ -101,22 +186,22 @@ function formatFriendlyGeminiError(
   fallbackMessage: string
 ): { status: number; message: string } {
   const raw = getErrorText(err);
-  if (/GEMINI_API_KEY|API_KEY_INVALID|PERMISSION_DENIED|\b403\b/i.test(raw)) {
+  if (/GEMINI_API_KEY|API_KEY_INVALID|PERMISSION_DENIED|\b401\b|\b403\b|API 키가 등록되지/i.test(raw)) {
     return {
       status: 403,
-      message: "AI 서비스 인증 설정을 확인할 수 없습니다. Settings > Secrets 패널의 API 키를 확인해 주세요.",
+      message: raw.includes("Settings") ? raw : "AI 서비스 인증 설정을 확인할 수 없습니다. Settings > Secrets 패널의 API 키를 확인해 주세요.",
     };
   }
   if (/429|RESOURCE_EXHAUSTED|rate.?limit|quota/i.test(raw)) {
     return {
       status: 429,
-      message: "짧은 시간에 요청이 많이 몰려 잠시 대기 중입니다. 15~30초 후 다시 시도하거나 사진을 2~3장씩 나누어 올려 주세요.",
+      message: "AI 요청이 짧은 시간에 집중되어 대기 중입니다. 잠시 후 다시 시도하거나, '글자 인식·빈칸 특화' 또는 무료 사진 자동 인식을 이용해 주세요.",
     };
   }
-  if (/503|504|502|UNAVAILABLE|DEADLINE_EXCEEDED|timeout|overloaded/i.test(raw)) {
+  if (/503|504|502|UNAVAILABLE|DEADLINE_EXCEEDED|timeout|TimeoutError|AbortError|overloaded/i.test(raw)) {
     return {
       status: 503,
-      message: "AI 서버 응답이 일시적으로 지연되고 있습니다. 잠시 후 다시 시도해 주세요.",
+      message: "AI 서버 응답이 일시적으로 지연되고 있습니다. '글자 인식·빈칸 특화' 모드나 잠시 후 다시 시도해 주세요.",
     };
   }
   if (/INVALID_ARGUMENT|\b400\b/i.test(raw)) {
@@ -128,7 +213,7 @@ function formatFriendlyGeminiError(
   if (/SyntaxError|JSON|Unterminated|Unexpected end/i.test(raw)) {
     return {
       status: 503,
-      message: "생성할 문항 수가 많아 응답 정리가 지연되었습니다. 사진 장수를 줄이거나 다시 시도해 주세요.",
+      message: "생성할 문항이 많아 응답 정리가 지연되었습니다. 난이도를 낮추거나 '글자 인식·빈칸 특화' 모드로 다시 시도해 주세요.",
     };
   }
   return {
@@ -335,11 +420,17 @@ function mergeChoiceOptions(answer: string, rawOpts: string[], seed: number, max
 }
 
 function stripJsonFences(rawText: string): string {
-  return rawText
+  const stripped = rawText
     .trim()
     .replace(/^```(?:json)?\s*/i, "")
     .replace(/\s*```$/i, "")
     .trim();
+  const firstBrace = stripped.indexOf("{");
+  const lastBrace = stripped.lastIndexOf("}");
+  if (firstBrace > 0 && lastBrace > firstBrace) {
+    return stripped.slice(firstBrace, lastBrace + 1);
+  }
+  return stripped;
 }
 
 function parseQuizPayloadSafely(rawText: string): {
@@ -350,7 +441,7 @@ function parseQuizPayloadSafely(rawText: string): {
     passage?: string;
     textWithBlanks?: string;
     blanks?: Array<{
-      index?: number;
+      index?: number | string;
       answer?: string;
       hint?: string;
       options?: string[];
@@ -360,12 +451,16 @@ function parseQuizPayloadSafely(rawText: string): {
 } {
   const cleaned = stripJsonFences(rawText);
   try {
-    return JSON.parse(cleaned);
+    const obj = JSON.parse(cleaned) as Record<string, unknown>;
+    if (!obj.items && Array.isArray(obj.questions)) {
+      obj.items = obj.questions;
+    }
+    return obj as ReturnType<typeof parseQuizPayloadSafely>;
   } catch {
     // Salvage complete items if output JSON was truncated on a large multi-page batch
     const titleMatch = cleaned.match(/"title"\s*:\s*"((?:\\.|[^"\\])*)"/);
     const subjectMatch = cleaned.match(/"subject"\s*:\s*"((?:\\.|[^"\\])*)"/);
-    const itemsStart = cleaned.search(/"items"\s*:\s*\[/);
+    const itemsStart = cleaned.search(/"(?:items|questions)"\s*:\s*\[/);
     const salvagedItems: Array<Record<string, unknown>> = [];
 
     if (itemsStart !== -1) {
@@ -423,6 +518,92 @@ function parseQuizPayloadSafely(rawText: string): {
   }
 }
 
+function normalizeBlankItemText(
+  rawText: string,
+  rawBlanks: Array<{
+    index?: number | string;
+    answer?: string;
+    hint?: string;
+    options?: string[];
+    explanation?: string;
+  }>
+): { text: string; blanks: GeneratedBlank[]; itemSeedIdx?: number } {
+  let text = rawText;
+  const normalizedRaw = rawBlanks
+    .map((b, bIdx) => ({
+      index: Number.isFinite(Number(b.index)) ? Number(b.index) : bIdx,
+      answer: String(b.answer || "").trim().slice(0, 180),
+      hint: String(b.hint || "").trim().slice(0, 120),
+      options: Array.isArray(b.options)
+        ? b.options.map((o) => String(o).trim().slice(0, 180)).filter(Boolean)
+        : [],
+      explanation: String(b.explanation || "").trim().slice(0, 550),
+    }))
+    .filter((b) => b.answer.length > 0);
+
+  // Repair [bracket] format if an alternative model returned [answer] instead of {{0}}
+  if (!/\{\{\d+\}\}/.test(text) && /\[[^\[\]\n]{1,60}\]/.test(text)) {
+    const bracketMatches: string[] = [];
+    let nextIdx = 0;
+    text = text.replace(/\[([^\[\]\n]{1,60})\]/g, (_m, inner: string) => {
+      const idx = nextIdx++;
+      bracketMatches.push(inner.trim());
+      return `{{${idx}}}`;
+    });
+    if (normalizedRaw.length === 0) {
+      bracketMatches.forEach((ans, idx) => {
+        normalizedRaw.push({
+          index: idx,
+          answer: ans.slice(0, 180),
+          hint: `${ans.length}글자`,
+          options: [],
+          explanation: "",
+        });
+      });
+    } else {
+      normalizedRaw.forEach((b, idx) => {
+        b.index = idx;
+      });
+    }
+  }
+
+  // Repair ___ or (  ) blank markers if {{n}} missing
+  if (!/\{\{\d+\}\}/.test(text) && normalizedRaw.length > 0) {
+    let idx = 0;
+    if (/_{2,}|\(\s{2,}\)/.test(text)) {
+      text = text.replace(/_{2,}|\(\s{2,}\)/g, () => {
+        if (idx >= normalizedRaw.length) return "___";
+        const cur = idx;
+        normalizedRaw[cur].index = cur;
+        idx += 1;
+        return `{{${cur}}}`;
+      });
+    } else {
+      // Replace literal occurrences of each answer in text if placeholders were omitted
+      normalizedRaw.forEach((b, bIdx) => {
+        const pos = text.indexOf(b.answer);
+        if (pos !== -1) {
+          b.index = bIdx;
+          text = text.slice(0, pos) + `{{${bIdx}}}` + text.slice(pos + b.answer.length);
+        }
+      });
+    }
+  }
+
+  const validBlanks: GeneratedBlank[] = normalizedRaw
+    .filter((b) => text.includes(`{{${b.index}}}`))
+    .slice(0, 20)
+    .map((b, bIdx) => ({
+      index: b.index,
+      answer: b.answer,
+      hint: b.hint || `${b.answer.length}글자`,
+      options: mergeChoiceOptions(b.answer, b.options, bIdx * 3 + b.answer.length, 4),
+      explanation: b.explanation,
+    }));
+
+  return { text, blanks: validBlanks };
+}
+
 function sanitizeQuizResponse(
   rawText: string,
   fallbackTitle: string,
@@ -444,9 +625,10 @@ function sanitizeQuizResponse(
         if (rawType === "multiple_choice" || rawType === "short_answer" || rawType === "ox") {
           qType = rawType;
         } else {
-          qType = Array.isArray(item.blanks?.[0]?.options) && item.blanks[0].options.length >= 2
-            ? "multiple_choice"
-            : "short_answer";
+          qType =
+            Array.isArray(item.blanks?.[0]?.options) && item.blanks[0].options.length >= 2
+              ? "multiple_choice"
+              : "short_answer";
         }
       }
 
@@ -464,7 +646,10 @@ function sanitizeQuizResponse(
 
         let options: string[];
         if (qType === "ox") {
-          answer = answer.toUpperCase().startsWith("X") || answer === "틀림" || answer === "거짓" ? "X" : "O";
+          answer =
+            answer.toUpperCase().startsWith("X") || answer === "틀림" || answer === "거짓"
+              ? "X"
+              : "O";
           options = ["O", "X"];
         } else if (qType === "multiple_choice") {
           options = mergeChoiceOptions(answer, rawOpts, idx * 7 + answer.length, 5);
@@ -489,28 +674,11 @@ function sanitizeQuizResponse(
         };
       }
 
-      const validBlanks: GeneratedBlank[] = rawBlanks
-        .filter((b) => String(b.answer || "").trim().length > 0 && text.includes(`{{${b.index}}}`))
-        .slice(0, 20)
-        .map((b, bIdx) => {
-          const answer = String(b.answer || "").trim().slice(0, 180);
-          const rawOpts = Array.isArray(b.options)
-            ? b.options.map((o) => String(o).trim().slice(0, 180)).filter(Boolean)
-            : [];
-          const optionSet = mergeChoiceOptions(answer, rawOpts, idx + bIdx * 3, 4);
-          return {
-            index: typeof b.index === "number" ? b.index : bIdx,
-            answer,
-            hint: String(b.hint || "").trim().slice(0, 120) || `${answer.length}글자`,
-            options: optionSet,
-            explanation: String(b.explanation || "").trim().slice(0, 550),
-          };
-        });
-
+      const repaired = normalizeBlankItemText(text, rawBlanks);
       return {
         id: `item_${idx + 1}`,
-        textWithBlanks: text,
-        blanks: validBlanks,
+        textWithBlanks: repaired.text,
+        blanks: repaired.blanks,
       };
     })
     .filter((it) => it.textWithBlanks.length > 0 && it.blanks.length > 0);
@@ -521,6 +689,207 @@ function sanitizeQuizResponse(
     items: sanitizedItems,
   };
 }
+
+// --- External Provider Helpers (server-side only via process.env) ---
+
+async function callGeminiModelJson(params: {
+  model: "gemini-4-hydrogen" | "gemini-3.1-flash-lite";
+  parts: Array<{ inlineData: { mimeType: string; data: string } } | { text: string }>;
+  systemInstruction: string;
+}): Promise<string> {
+  const ai = getAiClient();
+  const thinkingLevel =
+    params.model === "gemini-3.1-flash-lite" ? ThinkingLevel.MINIMAL : ThinkingLevel.LOW;
+  const response = await callGeminiWithRetry(() =>
+    ai.models.generateContent({
+      model: params.model,
+      contents: { parts: params.parts },
+      config: {
+        systemInstruction: params.systemInstruction,
+        thinkingConfig: { thinkingLevel },
+        responseMimeType: "application/json",
+        responseSchema: quizResponseSchema,
+      },
+    })
+  );
+  return (response.text ?? "").trim();
+}
+
+async function callGeminiVisionOcr(params: {
+  model: "gemini-3.1-flash-lite" | "gemini-4-hydrogen";
+  images: ImageInput[];
+}): Promise<string> {
+  const ai = getAiClient();
+  const parts: Array<{ inlineData: { mimeType: string; data: string } } | { text: string }> =
+    params.images.map((img) => ({
+      inlineData: {
+        mimeType: img.mimeType,
+        data: img.data.replace(/^data:[^;]+;base64,/, ""),
+      },
+    }));
+  parts.push({
+    text: "업로드된 사진 속 모든 한국어, 영어, 숫자, 기호, <보기>, 표 내용을 빠짐없이 원문 그대로 정확히 텍스트로 옮겨 적으세요. 요약하거나 빈칸을 뚫지 말고 본문 텍스트만 그대로 출력하세요.",
+  });
+  const thinkingLevel =
+    params.model === "gemini-3.1-flash-lite" ? ThinkingLevel.MINIMAL : ThinkingLevel.LOW;
+  const response = await callGeminiWithRetry(() =>
+    ai.models.generateContent({
+      model: params.model,
+      contents: { parts },
+      config: {
+        systemInstruction:
+          "당신은 한국어·영어 교과서와 학습지를 오탈자 없이 판독하는 고정밀 문서 OCR 전문가입니다. 사진에 보이는 텍스트를 왜곡 없이 그대로 전사하세요.",
+        thinkingConfig: { thinkingLevel },
+      },
+    })
+  );
+  return (response.text ?? "").trim();
+}
+
+async function callOpenAiCompatibleJson(params: {
+  url: string;
+  apiKey: string;
+  model: string;
+  systemInstruction: string;
+  prompt: string;
+  images?: ImageInput[];
+  jsonMode?: boolean;
+}): Promise<string> {
+  const content: Array<Record<string, unknown>> = [{ type: "text", text: params.prompt }];
+  for (const img of params.images || []) {
+    const clean = img.data.replace(/^data:[^;]+;base64,/, "");
+    content.push({
+      type: "image_url",
+      image_url: { url: `data:${img.mimeType};base64,${clean}` },
+    });
+  }
+
+  const payload: Record<string, unknown> = {
+    model: params.model,
+    messages: [
+      { role: "system", content: params.systemInstruction },
+      {
+        role: "user",
+        content: (params.images?.length || 0) > 0 ? content : params.prompt,
+      },
+    ],
+  };
+  if (params.jsonMode !== false) {
+    payload.response_format = { type: "json_object" };
+  }
+
+  const res = await fetch(params.url, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${params.apiKey}`,
+    },
+    body: JSON.stringify(payload),
+    signal: AbortSignal.timeout(48_000),
+  });
+
+  if (!res.ok) {
+    const errText = await res.text().catch(() => "");
+    throw new Error(`HTTP ${res.status}: ${errText.slice(0, 300)}`);
+  }
+
+  const data = (await res.json()) as {
+    choices?: Array<{ message?: { content?: string } }>;
+  };
+  return String(data?.choices?.[0]?.message?.content || "").trim();
+}
+
+async function callAnthropicMessages(params: {
+  apiKey: string;
+  model: string;
+  systemInstruction: string;
+  prompt: string;
+  images?: ImageInput[];
+}): Promise<string> {
+  const blocks: Array<Record<string, unknown>> = [];
+  for (const img of params.images || []) {
+    blocks.push({
+      type: "image",
+      source: {
+        type: "base64",
+        media_type: img.mimeType,
+        data: img.data.replace(/^data:[^;]+;base64,/, ""),
+      },
+    });
+  }
+  blocks.push({ type: "text", text: params.prompt });
+
+  const res = await fetch("https://api.anthropic.com/v1/messages", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "x-api-key": params.apiKey,
+      "anthropic-version": "2023-06-01",
+    },
+    body: JSON.stringify({
+      model: params.model,
+      max_tokens: 4096,
+      system: params.systemInstruction,
+      messages: [{ role: "user", content: blocks }],
+    }),
+    signal: AbortSignal.timeout(48_000),
+  });
+
+  if (!res.ok) {
+    const errText = await res.text().catch(() => "");
+    throw new Error(`HTTP ${res.status}: ${errText.slice(0, 300)}`);
+  }
+
+  const data = (await res.json()) as {
+    content?: Array<{ type?: string; text?: string }>;
+  };
+  return (data?.content || [])
+    .filter((b) => b.type === "text" && typeof b.text === "string")
+    .map((b) => b.text)
+    .join("\n")
+    .trim();
+}
+
+async function callUpstageDocumentOcr(apiKey: string, images: ImageInput[]): Promise<string> {
+  const chunks: string[] = [];
+  for (let i = 0; i < images.length; i++) {
+    const img = images[i];
+    const clean = img.data.replace(/^data:[^;]+;base64,/, "");
+    const buf = Buffer.from(clean, "base64");
+    const ext = img.mimeType.includes("png") ? "png" : "jpg";
+    const form = new FormData();
+    form.append("document", new Blob([buf], { type: img.mimeType }), `page_${i + 1}.${ext}`);
+    form.append("model", "document-parse");
+    form.append("output_formats", JSON.stringify(["text"]));
+
+    const res = await fetch("https://api.upstage.ai/v1/document-digitization", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${apiKey}` },
+      body: form,
+      signal: AbortSignal.timeout(45_000),
+    });
+
+    if (!res.ok) {
+      const errText = await res.text().catch(() => "");
+      throw new Error(`Upstage OCR HTTP ${res.status}: ${errText.slice(0, 260)}`);
+    }
+
+    const parsed = (await res.json()) as {
+      content?: { text?: string; markdown?: string };
+      text?: string;
+    };
+    const extracted = String(
+      parsed?.content?.text || parsed?.content?.markdown || parsed?.text || ""
+    ).trim();
+    if (extracted) {
+      chunks.push(extracted);
+    }
+  }
+  return chunks.join("\n\n").trim();
+}
+
+const JSON_CONTRACT_INSTRUCTION = `반드시 유효한 JSON 객체만 출력하세요. 형식:
+{"title":"제목","subject":"과목","items":[{"questionType":"blank|multiple_choice|short_answer|ox","passage":"","textWithBlanks":"문장 {{0}} ...","blanks":[{"index":0,"answer":"정답","hint":"힌트","options":["보기1","보기2","보기3","보기4"],"explanation":"해설"}]}]}`;
 
 async function startServer() {
   const app = express();
@@ -544,6 +913,10 @@ async function startServer() {
     res.json({ ok: true });
   });
 
+  app.get("/api/ai-providers", (_req: Request, res: Response) => {
+    res.json({ providers: getAvailableAiProviders() });
+  });
+
   app.post("/api/generate-quiz", async (req: Request, res: Response) => {
     try {
       const body = req.body as {
@@ -555,42 +928,55 @@ async function startServer() {
         difficulty?: string;
         quizStyle?: string;
         examFormat?: string;
+        aiEngine?: string;
       };
 
-      const images = Array.isArray(body?.images) ? body.images : [];
+      const rawImages = Array.isArray(body?.images)
+        ? body.images.filter((img) => Boolean(img?.data && img?.mimeType))
+        : [];
       const cleanSourceText = String(body?.sourceText || "").trim().slice(0, 12000);
-      if (images.length === 0 && cleanSourceText.length < 10) {
+      if (rawImages.length === 0 && cleanSourceText.length < 10) {
         res.status(400).json({
           error: "학습지 사진을 1장 이상 올리거나 10자 이상의 학습 본문을 입력해 주세요.",
         });
         return;
       }
-      if (images.length > 12) {
+      if (rawImages.length > 12) {
         res.status(400).json({ error: "한 번에 최대 12장까지 일괄 업로드할 수 있습니다." });
         return;
       }
 
+      const images: ImageInput[] = rawImages.map((img) => {
+        const mt = String(img.mimeType || "").toLowerCase().trim();
+        const safeMime = /^image\/(jpeg|jpg|png|webp|gif|heic|heif)$/.test(mt)
+          ? mt === "image/jpg"
+            ? "image/jpeg"
+            : mt
+          : "image/jpeg";
+        return {
+          mimeType: safeMime,
+          data: String(img.data || ""),
+          name: img.name ? String(img.name).slice(0, 120) : undefined,
+        };
+      });
+
+      const ALLOWED_ENGINES: AiEngineId[] = [
+        "auto",
+        "specialized",
+        "gemini",
+        "gemini_lite",
+        "upstage",
+        "openai",
+        "claude",
+        "groq",
+      ];
       const difficulty = normalizeDifficulty(body.difficulty || body.blankDensity);
       const quizStyle = normalizeQuizStyle(body.quizStyle);
       const examFormat = normalizeExamFormat(body.examFormat);
       const difficultyGuide = getDifficultyGuide(difficulty, "photo", quizStyle, examFormat);
-
-      const parts: Array<{ inlineData: { mimeType: string; data: string } } | { text: string }> = [];
-      for (const img of images) {
-        if (!img?.data || !img?.mimeType) continue;
-        const cleanBase64 = img.data.replace(/^data:[^;]+;base64,/, "");
-        parts.push({
-          inlineData: {
-            mimeType: img.mimeType,
-            data: cleanBase64,
-          },
-        });
-      }
-
-      if (parts.length === 0 && cleanSourceText.length < 10) {
-        res.status(400).json({ error: "유효한 이미지 또는 본문 데이터가 없습니다." });
-        return;
-      }
+      const requestedEngine: AiEngineId = ALLOWED_ENGINES.includes(body.aiEngine as AiEngineId)
+        ? (body.aiEngine as AiEngineId)
+        : "auto";
 
       const rulesBlock =
         quizStyle === "exam"
@@ -614,70 +1000,372 @@ async function startServer() {
               "7. explanation에는 정답의 원리나 오답 시 기억해야 할 핵심 포인트를 간결히 작성하세요.",
             ];
 
-      const sourceHeader =
-        parts.length > 0 && cleanSourceText
-          ? `업로드된 ${parts.length}장의 사진과 함께 제공된 학습 본문을 종합 분석하여`
-          : parts.length > 0
-          ? `업로드된 ${parts.length}장의 학습지/교과서 사진을 순서대로 꼼꼼히 판독하여`
-          : `아래 학습 본문 텍스트를 분석하여`;
+      const systemInstruction =
+        quizStyle === "exam"
+          ? "당신은 한국 중·고등 내신 및 수능·모의고사 출제위원급 AI 평가 전문가입니다. 사진 속 개념으로 실제 시험지와 동일한 수준의 객관식(5지선다·<보기> ㄱㄴㄷ형), O/X, 서술·단답형 문항을 JSON으로 반환하세요."
+          : "당신은 한국 중·고등 및 대학 학습지/교과서 분석 전문 에듀테크 AI입니다. 선택된 난이도(입문/표준/심화/극한)의 문항 수 및 빈칸 밀도 지침을 엄격히 준수하여 실전 시험 대비용 빈칸 문제를 JSON으로만 반환하세요.";
 
-      const prompt = [
-        `${sourceHeader} ${
-          quizStyle === "exam" ? "실전 시험형 평가 문제" : "빈칸 암기·테스트 문항"
-        }를 생성하세요.`,
-        body.titleHint ? `사용자 제목 힌트: ${body.titleHint}` : "",
-        body.subjectHint ? `사용자 과목 힌트: ${body.subjectHint}` : "",
-        cleanSourceText ? `\n[학습 본문 텍스트]\n${cleanSourceText}` : "",
-        "",
-        difficultyGuide,
-        "",
-        ...rulesBlock,
-      ]
-        .filter(Boolean)
-        .join("\n");
+      const buildPrompt = (textBody: string, hasVisionImages: boolean) => {
+        const sourceHeader =
+          hasVisionImages && textBody
+            ? `업로드된 ${images.length}장의 사진과 함께 제공된 학습 본문을 종합 분석하여`
+            : hasVisionImages
+            ? `업로드된 ${images.length}장의 학습지/교과서 사진을 순서대로 꼼꼼히 판독하여`
+            : `아래 학습 본문 텍스트를 분석하여`;
 
-      parts.push({ text: prompt });
+        return [
+          `${sourceHeader} ${
+            quizStyle === "exam" ? "실전 시험형 평가 문제" : "빈칸 암기·테스트 문항"
+          }를 생성하세요.`,
+          body.titleHint ? `사용자 제목 힌트: ${body.titleHint}` : "",
+          body.subjectHint ? `사용자 과목 힌트: ${body.subjectHint}` : "",
+          textBody ? `\n[학습 본문 텍스트]\n${textBody}` : "",
+          "",
+          difficultyGuide,
+          "",
+          ...rulesBlock,
+        ]
+          .filter(Boolean)
+          .join("\n");
+      };
 
-      const ai = getAiClient();
-      const response = await callGeminiWithRetry(() =>
-        ai.models.generateContent({
-          model: "gemini-4-hydrogen",
-          contents: { parts },
-          config: {
-            systemInstruction:
-              quizStyle === "exam"
-                ? "당신은 한국 중·고등 내신 및 수능·모의고사 출제위원급 AI 평가 전문가입니다. 사진 속 개념으로 실제 시험지와 동일한 수준의 객관식(5지선다·<보기> ㄱㄴㄷ형), O/X, 서술·단답형 문항을 JSON으로 반환하세요."
-                : "당신은 한국 중·고등 및 대학 학습지/교과서 분석 전문 에듀테크 AI입니다. 선택된 난이도(입문/표준/심화/극한)의 문항 수 및 빈칸 밀도 지침을 엄격히 준수하여 실전 시험 대비용 빈칸 문제를 JSON으로만 반환하세요.",
-            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-            responseMimeType: "application/json",
-            responseSchema: quizResponseSchema,
-          },
-        })
-      );
+      const buildGeminiParts = (textBody: string, includeImages: boolean) => {
+        const p: Array<{ inlineData: { mimeType: string; data: string } } | { text: string }> = [];
+        if (includeImages) {
+          for (const img of images) {
+            p.push({
+              inlineData: {
+                mimeType: img.mimeType,
+                data: img.data.replace(/^data:[^;]+;base64,/, ""),
+              },
+            });
+          }
+        }
+        p.push({ text: buildPrompt(textBody, includeImages && images.length > 0) });
+        return p;
+      };
 
-      const rawText = (response.text ?? "").trim();
-      if (!rawText) {
-        res.status(503).json({ error: "AI 응답이 비어 있습니다. 선명한 사진으로 다시 시도해 주세요." });
-        return;
-      }
+      const hasGemini = Boolean(getEnvKey("GEMINI_API_KEY"));
+      const openAiKey = getEnvKey("OPENAI_API_KEY");
+      const claudeKey = getEnvKey("ANTHROPIC_API_KEY");
+      const upstageKey = getEnvKey("UPSTAGE_API_KEY");
+      const groqKey = getEnvKey("GROQ_API_KEY");
 
-      const result = sanitizeQuizResponse(
-        rawText,
-        quizStyle === "exam" ? "AI 실전 모의 테스트" : "AI 빈칸 학습 노트",
-        "일반 학습",
-        quizStyle,
-        body.titleHint,
-        body.subjectHint
-      );
+      const parseAndValidate = (rawText: string): GeneratedQuizResponse => {
+        if (!rawText) throw new SyntaxError("Empty AI response");
+        const parsed = sanitizeQuizResponse(
+          rawText,
+          quizStyle === "exam" ? "AI 실전 모의 테스트" : "AI 빈칸 학습 노트",
+          "일반 학습",
+          quizStyle,
+          body.titleHint,
+          body.subjectHint
+        );
+        if (parsed.items.length === 0) {
+          throw new SyntaxError("No valid blank items extracted from AI output");
+        }
+        return parsed;
+      };
 
-      if (result.items.length === 0) {
-        res.status(422).json({
-          error: "이미지에서 문항을 충분히 추출하지 못했습니다. 글자가 또렷하게 보이도록 다시 촬영해 주세요.",
-        });
-        return;
-      }
+      // Stage 1 + Stage 2 Specialized Pipeline: dedicated OCR transcription first, then text-only blank structuring
+      const runSpecializedTwoStage = async (): Promise<{
+        result: GeneratedQuizResponse;
+        engineUsed: string;
+      }> => {
+        let combinedText = cleanSourceText;
+        let ocrSource = "";
 
-      res.json(result);
+        if (images.length > 0) {
+          const ocrSteps: Array<{ label: string; run: () => Promise<string> }> = [];
+          if (upstageKey) {
+            ocrSteps.push({
+              label: "Upstage 문서 OCR",
+              run: () => callUpstageDocumentOcr(upstageKey, images),
+            });
+          }
+          if (hasGemini) {
+            ocrSteps.push({
+              label: "고속 글자 판독 AI",
+              run: () => callGeminiVisionOcr({ model: "gemini-3.1-flash-lite", images }),
+            });
+            ocrSteps.push({
+              label: "정밀 글자 판독 AI",
+              run: () => callGeminiVisionOcr({ model: "gemini-4-hydrogen", images }),
+            });
+          }
+          if (openAiKey) {
+            ocrSteps.push({
+              label: "OpenAI 비전 판독",
+              run: () =>
+                callOpenAiCompatibleJson({
+                  url: "https://api.openai.com/v1/chat/completions",
+                  apiKey: openAiKey,
+                  model: getEnvKey("OPENAI_MODEL") || "gpt-4o-mini",
+                  systemInstruction:
+                    "사진 속 모든 한국어·영어·수식·표 텍스트를 오탈자 없이 그대로 전사하세요.",
+                  prompt: "사진의 모든 글자를 빠짐없이 원문 그대로 텍스트로 출력하세요.",
+                  images,
+                  jsonMode: false,
+                }),
+            });
+          }
+          if (claudeKey) {
+            ocrSteps.push({
+              label: "Claude 비전 판독",
+              run: () =>
+                callAnthropicMessages({
+                  apiKey: claudeKey,
+                  model: getEnvKey("ANTHROPIC_MODEL") || "claude-3-5-haiku-latest",
+                  systemInstruction:
+                    "사진 속 모든 한국어·영어·수식·표 텍스트를 오탈자 없이 그대로 전사하세요.",
+                  prompt: "사진의 모든 글자를 빠짐없이 원문 그대로 텍스트로 출력하세요.",
+                  images,
+                }),
+            });
+          }
+          if (groqKey) {
+            ocrSteps.push({
+              label: "Groq 비전 판독",
+              run: () =>
+                callOpenAiCompatibleJson({
+                  url: "https://api.groq.com/openai/v1/chat/completions",
+                  apiKey: groqKey,
+                  model: getEnvKey("GROQ_VISION_MODEL") || "meta-llama/llama-4-scout-17b-16e-instruct",
+                  systemInstruction:
+                    "사진 속 모든 한국어·영어·수식·표 텍스트를 오탈자 없이 그대로 전사하세요.",
+                  prompt: "사진의 모든 글자를 빠짐없이 원문 그대로 텍스트로 출력하세요.",
+                  images,
+                  jsonMode: false,
+                }),
+            });
+          }
+
+          let ocrErr: unknown;
+          let transcribed = "";
+          for (const step of ocrSteps) {
+            try {
+              const out = await step.run();
+              if (out.trim().length >= 8) {
+                transcribed = out.trim();
+                ocrSource = step.label;
+                break;
+              }
+            } catch (e) {
+              ocrErr = e;
+              console.warn(`[specialized OCR] ${step.label} failed:`, getErrorText(e));
+            }
+          }
+
+          if (!transcribed && !combinedText) {
+            throw ocrErr || new Error("사진에서 글자를 충분히 판독하지 못했습니다.");
+          }
+          combinedText = [transcribed, combinedText].filter(Boolean).join("\n\n").slice(0, 14000);
+        }
+
+        const textPrompt = buildPrompt(combinedText, false);
+        const textAttempts: Array<{ label: string; run: () => Promise<string> }> = [];
+        if (upstageKey) {
+          textAttempts.push({
+            label: "Upstage Solar",
+            run: () =>
+              callOpenAiCompatibleJson({
+                url: "https://api.upstage.ai/v1/chat/completions",
+                apiKey: upstageKey,
+                model: getEnvKey("UPSTAGE_MODEL") || "solar-pro",
+                systemInstruction: `${systemInstruction}\n${JSON_CONTRACT_INSTRUCTION}`,
+                prompt: textPrompt,
+              }),
+          });
+        }
+        if (hasGemini) {
+          textAttempts.push({
+            label: "정밀 분석 AI",
+            run: () =>
+              callGeminiModelJson({
+                model: "gemini-4-hydrogen",
+                parts: [{ text: textPrompt }],
+                systemInstruction,
+              }),
+          });
+          textAttempts.push({
+            label: "고속 경량 AI",
+            run: () =>
+              callGeminiModelJson({
+                model: "gemini-3.1-flash-lite",
+                parts: [{ text: textPrompt }],
+                systemInstruction,
+              }),
+          });
+        }
+        if (openAiKey) {
+          textAttempts.push({
+            label: "OpenAI",
+            run: () =>
+              callOpenAiCompatibleJson({
+                url: "https://api.openai.com/v1/chat/completions",
+                apiKey: openAiKey,
+                model: getEnvKey("OPENAI_MODEL") || "gpt-4o-mini",
+                systemInstruction: `${systemInstruction}\n${JSON_CONTRACT_INSTRUCTION}`,
+                prompt: textPrompt,
+              }),
+          });
+        }
+        if (claudeKey) {
+          textAttempts.push({
+            label: "Claude",
+            run: () =>
+              callAnthropicMessages({
+                apiKey: claudeKey,
+                model: getEnvKey("ANTHROPIC_MODEL") || "claude-3-5-haiku-latest",
+                systemInstruction: `${systemInstruction}\n${JSON_CONTRACT_INSTRUCTION}`,
+                prompt: textPrompt,
+              }),
+          });
+        }
+        if (groqKey) {
+          textAttempts.push({
+            label: "Groq Llama",
+            run: () =>
+              callOpenAiCompatibleJson({
+                url: "https://api.groq.com/openai/v1/chat/completions",
+                apiKey: groqKey,
+                model: getEnvKey("GROQ_MODEL") || "llama-3.3-70b-versatile",
+                systemInstruction: `${systemInstruction}\n${JSON_CONTRACT_INSTRUCTION}`,
+                prompt: textPrompt,
+              }),
+          });
+        }
+
+        let lastStage2Err: unknown;
+        for (const attempt of textAttempts) {
+          try {
+            const raw = await attempt.run();
+            const parsed = parseAndValidate(raw);
+            const label = ocrSource
+              ? `${ocrSource} + ${attempt.label}`
+              : `2단계 특화 (${attempt.label})`;
+            return { result: parsed, engineUsed: label };
+          } catch (e) {
+            lastStage2Err = e;
+            console.warn(`[specialized Stage2] ${attempt.label} failed:`, getErrorText(e));
+          }
+        }
+        throw lastStage2Err || new Error("문항 생성 단계에서 오류가 발생했습니다.");
+      };
+
+      const runProviderById = async (
+        id: AiEngineId
+      ): Promise<{ result: GeneratedQuizResponse; engineUsed: string }> => {
+        if (id === "specialized") {
+          return runSpecializedTwoStage();
+        }
+        if (id === "gemini") {
+          if (!hasGemini) throw new Error("GEMINI_API_KEY가 등록되지 않았습니다.");
+          const raw = await callGeminiModelJson({
+            model: "gemini-4-hydrogen",
+            parts: buildGeminiParts(cleanSourceText, true),
+            systemInstruction,
+          });
+          return { result: parseAndValidate(raw), engineUsed: "정밀 분석 AI" };
+        }
+        if (id === "gemini_lite") {
+          if (!hasGemini) throw new Error("GEMINI_API_KEY가 등록되지 않았습니다.");
+          const raw = await callGeminiModelJson({
+            model: "gemini-3.1-flash-lite",
+            parts: buildGeminiParts(cleanSourceText, true),
+            systemInstruction,
+          });
+          return { result: parseAndValidate(raw), engineUsed: "고속 경량 AI" };
+        }
+        if (id === "upstage") {
+          if (!upstageKey) throw new Error("UPSTAGE_API_KEY가 등록되지 않았습니다.");
+          let combined = cleanSourceText;
+          if (images.length > 0) {
+            const ocrText = await callUpstageDocumentOcr(upstageKey, images);
+            combined = [ocrText, combined].filter(Boolean).join("\n\n").slice(0, 14000);
+          }
+          const raw = await callOpenAiCompatibleJson({
+            url: "https://api.upstage.ai/v1/chat/completions",
+            apiKey: upstageKey,
+            model: getEnvKey("UPSTAGE_MODEL") || "solar-pro",
+            systemInstruction: `${systemInstruction}\n${JSON_CONTRACT_INSTRUCTION}`,
+            prompt: buildPrompt(combined, false),
+          });
+          return { result: parseAndValidate(raw), engineUsed: "Upstage 문서 특화" };
+        }
+        if (id === "openai") {
+          if (!openAiKey) throw new Error("OPENAI_API_KEY가 등록되지 않았습니다.");
+          const raw = await callOpenAiCompatibleJson({
+            url: "https://api.openai.com/v1/chat/completions",
+            apiKey: openAiKey,
+            model: getEnvKey("OPENAI_MODEL") || "gpt-4o-mini",
+            systemInstruction: `${systemInstruction}\n${JSON_CONTRACT_INSTRUCTION}`,
+            prompt: buildPrompt(cleanSourceText, images.length > 0),
+            images,
+          });
+          return { result: parseAndValidate(raw), engineUsed: "OpenAI GPT" };
+        }
+        if (id === "claude") {
+          if (!claudeKey) throw new Error("ANTHROPIC_API_KEY가 등록되지 않았습니다.");
+          const raw = await callAnthropicMessages({
+            apiKey: claudeKey,
+            model: getEnvKey("ANTHROPIC_MODEL") || "claude-3-5-haiku-latest",
+            systemInstruction: `${systemInstruction}\n${JSON_CONTRACT_INSTRUCTION}`,
+            prompt: buildPrompt(cleanSourceText, images.length > 0),
+            images,
+          });
+          return { result: parseAndValidate(raw), engineUsed: "Claude (Anthropic)" };
+        }
+        if (id === "groq") {
+          if (!groqKey) throw new Error("GROQ_API_KEY가 등록되지 않았습니다.");
+          const raw = await callOpenAiCompatibleJson({
+            url: "https://api.groq.com/openai/v1/chat/completions",
+            apiKey: groqKey,
+            model:
+              images.length > 0
+                ? getEnvKey("GROQ_VISION_MODEL") || "meta-llama/llama-4-scout-17b-16e-instruct"
+                : getEnvKey("GROQ_MODEL") || "llama-3.3-70b-versatile",
+            systemInstruction: `${systemInstruction}\n${JSON_CONTRACT_INSTRUCTION}`,
+            prompt: buildPrompt(cleanSourceText, images.length > 0),
+            images,
+          });
+          return { result: parseAndValidate(raw), engineUsed: "Groq 초고속 엔진" };
+        }
+
+        // 'auto': build failover chain prioritizing configured specialized & reliable engines
+        const chain: AiEngineId[] = [];
+        if (upstageKey && images.length > 0) chain.push("upstage");
+        if (hasGemini) {
+          // For extreme/hard density on photos, 2-stage specialized avoids JSON truncation
+          if (images.length > 0 && (difficulty === "extreme" || difficulty === "hard")) {
+            chain.push("specialized", "gemini_lite", "gemini");
+          } else {
+            chain.push("gemini", "gemini_lite", "specialized");
+          }
+        }
+        if (openAiKey) chain.push("openai");
+        if (claudeKey) chain.push("claude");
+        if (upstageKey && !chain.includes("upstage")) chain.push("upstage");
+        if (groqKey) chain.push("groq");
+
+        if (chain.length === 0) {
+          throw new Error("AI 서비스 연결 키가 설정되지 않았습니다. Settings > Secrets 패널을 확인해 주세요.");
+        }
+
+        let lastErr: unknown;
+        for (const candidate of chain) {
+          try {
+            return await runProviderById(candidate);
+          } catch (err) {
+            lastErr = err;
+            console.warn(`[auto failover] engine '${candidate}' failed:`, getErrorText(err));
+          }
+        }
+        throw lastErr;
+      };
+
+      const { result, engineUsed } = await runProviderById(requestedEngine);
+      res.json({ ...result, engineUsed });
     } catch (err: unknown) {
       console.error("Error in /api/generate-quiz:", err);
       const friendly = formatFriendlyGeminiError(

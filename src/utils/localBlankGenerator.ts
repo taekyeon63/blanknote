@@ -1055,42 +1055,426 @@ export function generateLocalStudyFeedback(stats: {
   };
 }
 
+export type OcrLanguageMode = 'kor+eng' | 'kor' | 'eng';
+export type OcrLayoutMode = 'auto' | 'block' | 'column';
+
+export interface LocalOcrOptions {
+  language?: OcrLanguageMode;
+  enhanceImage?: boolean;
+  layoutMode?: OcrLayoutMode;
+}
+
+async function loadOcrImageElement(image: {
+  previewUrl: string;
+  sourceFile?: File;
+}): Promise<{ el: HTMLImageElement; cleanup: () => void }> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    const objectUrl = image.sourceFile ? URL.createObjectURL(image.sourceFile) : undefined;
+    const cleanup = () => {
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+
+    img.onload = () => resolve({ el: img, cleanup });
+    img.onerror = () => {
+      cleanup();
+      if (objectUrl && image.previewUrl) {
+        const fallback = new Image();
+        fallback.onload = () => resolve({ el: fallback, cleanup: () => undefined });
+        fallback.onerror = () => reject(new Error('이미지를 불러올 수 없습니다.'));
+        fallback.src = image.previewUrl;
+      } else {
+        reject(new Error('이미지를 불러올 수 없습니다.'));
+      }
+    };
+
+    img.src = objectUrl || image.previewUrl;
+  });
+}
+
+function preprocessCanvasGrayscale(
+  ctx: CanvasRenderingContext2D,
+  xOffset: number,
+  yOffset: number,
+  w: number,
+  h: number
+) {
+  const imgData = ctx.getImageData(xOffset, yOffset, w, h);
+  const pixels = imgData.data;
+  const total = w * h;
+  const gray = new Uint8Array(total);
+  const rawHist = new Int32Array(256);
+
+  let sampleCount = 0;
+  for (let i = 0; i < total; i++) {
+    const p = i * 4;
+    const l = (77 * pixels[p] + 150 * pixels[p + 1] + 29 * pixels[p + 2]) >> 8;
+    gray[i] = l;
+    if ((i & 3) === 0) {
+      rawHist[l] += 1;
+      sampleCount += 1;
+    }
+  }
+
+  // Auto-invert dark-mode screenshots (white text on dark background)
+  let acc = 0;
+  let median = 200;
+  const halfSamples = sampleCount >> 1;
+  for (let v = 0; v < 256; v++) {
+    acc += rawHist[v];
+    if (acc >= halfSamples) {
+      median = v;
+      break;
+    }
+  }
+  if (median < 108) {
+    for (let i = 0; i < total; i++) {
+      gray[i] = 255 - gray[i];
+    }
+  }
+
+  // Estimate smooth background illumination on an 8x8 coarse grid to remove phone shadows
+  const ds = 8;
+  const bw = Math.max(1, Math.ceil(w / ds));
+  const bh = Math.max(1, Math.ceil(h / ds));
+  const coarseMax = new Uint8Array(bw * bh);
+
+  for (let by = 0; by < bh; by++) {
+    const y0 = by * ds;
+    const y1 = Math.min(h, y0 + ds);
+    for (let bx = 0; bx < bw; bx++) {
+      const x0 = bx * ds;
+      const x1 = Math.min(w, x0 + ds);
+      let maxVal = 0;
+      for (let y = y0; y < y1; y++) {
+        const rowOff = y * w;
+        for (let x = x0; x < x1; x++) {
+          const val = gray[rowOff + x];
+          if (val > maxVal) maxVal = val;
+        }
+      }
+      coarseMax[by * bw + bx] = maxVal;
+    }
+  }
+
+  // 3x3 morphological dilation on coarse grid bridges bold headers
+  const dilated = new Uint8Array(bw * bh);
+  for (let by = 0; by < bh; by++) {
+    for (let bx = 0; bx < bw; bx++) {
+      let m = 0;
+      for (let dy = -1; dy <= 1; dy++) {
+        const ny = Math.min(bh - 1, Math.max(0, by + dy));
+        for (let dx = -1; dx <= 1; dx++) {
+          const nx = Math.min(bw - 1, Math.max(0, bx + dx));
+          const val = coarseMax[ny * bw + nx];
+          if (val > m) m = val;
+        }
+      }
+      dilated[by * bw + bx] = m;
+    }
+  }
+
+  // Two-pass 3x3 box smooth for seamless background surface
+  const bgSmooth = new Uint8Array(bw * bh);
+  let srcBg = dilated;
+  let dstBg = bgSmooth;
+  for (let pass = 0; pass < 2; pass++) {
+    for (let by = 0; by < bh; by++) {
+      for (let bx = 0; bx < bw; bx++) {
+        let sum = 0;
+        let cnt = 0;
+        for (let dy = -1; dy <= 1; dy++) {
+          const ny = Math.min(bh - 1, Math.max(0, by + dy));
+          for (let dx = -1; dx <= 1; dx++) {
+            const nx = Math.min(bw - 1, Math.max(0, bx + dx));
+            sum += srcBg[ny * bw + nx];
+            cnt += 1;
+          }
+        }
+        dstBg[by * bw + bx] = Math.round(sum / cnt);
+      }
+    }
+    const tmp = srcBg;
+    srcBg = dstBg;
+    dstBg = tmp;
+  }
+  const finalBg = srcBg;
+
+  // Divide out illumination shadows and sample normalized histogram
+  const norm = new Uint8Array(total);
+  const normHist = new Int32Array(256);
+  let normSamples = 0;
+
+  for (let y = 0; y < h; y++) {
+    const gy = (y + 0.5) / ds - 0.5;
+    const by0 = Math.min(bh - 1, Math.max(0, Math.floor(gy)));
+    const by1 = Math.min(bh - 1, by0 + 1);
+    const wy = Math.max(0, Math.min(1, gy - by0));
+    const rowOff = y * w;
+
+    for (let x = 0; x < w; x++) {
+      const gx = (x + 0.5) / ds - 0.5;
+      const bx0 = Math.min(bw - 1, Math.max(0, Math.floor(gx)));
+      const bx1 = Math.min(bw - 1, bx0 + 1);
+      const wx = Math.max(0, Math.min(1, gx - bx0));
+
+      const top =
+        finalBg[by0 * bw + bx0] * (1 - wx) + finalBg[by0 * bw + bx1] * wx;
+      const bot =
+        finalBg[by1 * bw + bx0] * (1 - wx) + finalBg[by1 * bw + bx1] * wx;
+      const bg = Math.max(48, top * (1 - wy) + bot * wy);
+
+      const idx = rowOff + x;
+      const nVal = Math.min(255, Math.round((gray[idx] / bg) * 246));
+      norm[idx] = nVal;
+      if ((idx & 3) === 0) {
+        normHist[nVal] += 1;
+        normSamples += 1;
+      }
+    }
+  }
+
+  // Adaptive black/white levels from normalized distribution
+  let cum = 0;
+  let p2 = 25;
+  let p75 = 240;
+  let foundP2 = false;
+  const targetP2 = Math.max(1, Math.round(normSamples * 0.02));
+  const targetP75 = Math.max(1, Math.round(normSamples * 0.75));
+  for (let v = 0; v < 256; v++) {
+    cum += normHist[v];
+    if (!foundP2 && cum >= targetP2) {
+      p2 = v;
+      foundP2 = true;
+    }
+    if (cum >= targetP75) {
+      p75 = v;
+      break;
+    }
+  }
+
+  const blackPoint = Math.min(110, Math.max(18, p2));
+  const whitePoint = Math.max(blackPoint + 65, Math.min(226, Math.round(p75 * 0.92)));
+  const range = Math.max(1, whitePoint - blackPoint);
+
+  // Build LUT with mild ink deepening (gamma 1.12) and crisp white paper snap
+  const lut = new Uint8Array(256);
+  for (let v = 0; v < 256; v++) {
+    if (v <= blackPoint) {
+      lut[v] = 0;
+    } else if (v >= whitePoint) {
+      lut[v] = 255;
+    } else {
+      const t = (v - blackPoint) / range;
+      lut[v] = Math.min(255, Math.max(0, Math.round(Math.pow(t, 1.12) * 255)));
+    }
+  }
+
+  const stretched = new Uint8Array(total);
+  for (let i = 0; i < total; i++) {
+    stretched[i] = lut[norm[i]];
+  }
+
+  // Mild 3x3 unsharp mask on ink pixels only (keeps white paper speckle-free)
+  for (let y = 0; y < h; y++) {
+    const rowOff = y * w;
+    for (let x = 0; x < w; x++) {
+      const idx = rowOff + x;
+      let val = stretched[idx];
+      if (val < 245 && x > 0 && x < w - 1 && y > 0 && y < h - 1) {
+        const avg4 =
+          (stretched[idx - 1] +
+            stretched[idx + 1] +
+            stretched[idx - w] +
+            stretched[idx + w]) >>
+          2;
+        val = Math.min(255, Math.max(0, val + Math.round(0.42 * (val - avg4))));
+      }
+      const p = idx * 4;
+      pixels[p] = val;
+      pixels[p + 1] = val;
+      pixels[p + 2] = val;
+      pixels[p + 3] = 255;
+    }
+  }
+
+  ctx.putImageData(imgData, xOffset, yOffset);
+}
+
+async function prepareOcrImageDataUrl(
+  image: { previewUrl: string; sourceFile?: File },
+  enhanceImage: boolean
+): Promise<string> {
+  const { el, cleanup } = await loadOcrImageElement(image);
+  try {
+    const natW = el.naturalWidth || el.width;
+    const natH = el.naturalHeight || el.height;
+    const longEdge = Math.max(1, natW, natH);
+
+    // Upscale low-res images so Hangul glyphs have enough pixel height for LSTM accuracy
+    let scale = 1;
+    if (longEdge < 1800) {
+      scale = Math.min(2.5, 2200 / longEdge);
+    } else if (longEdge > 2600) {
+      scale = 2600 / longEdge;
+    }
+
+    let drawW = Math.max(1, Math.round(natW * scale));
+    let drawH = Math.max(1, Math.round(natH * scale));
+    const maxPixels = 6_200_000;
+    if (drawW * drawH > maxPixels) {
+      const shrink = Math.sqrt(maxPixels / (drawW * drawH));
+      drawW = Math.max(1, Math.round(drawW * shrink));
+      drawH = Math.max(1, Math.round(drawH * shrink));
+    }
+
+    const pad = 28;
+    const canvas = document.createElement('canvas');
+    canvas.width = drawW + pad * 2;
+    canvas.height = drawH + pad * 2;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    if (!ctx) return image.previewUrl;
+
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(el, pad, pad, drawW, drawH);
+
+    if (enhanceImage) {
+      preprocessCanvasGrayscale(ctx, pad, pad, drawW, drawH);
+    }
+
+    return canvas.toDataURL('image/png');
+  } finally {
+    cleanup();
+  }
+}
+
+function cleanOcrRecognizedText(raw: string): string {
+  return raw
+    .normalize('NFC')
+    .replace(/[\u200B-\u200D\uFEFF]/g, '')
+    .replace(/[¦¬¢®™¨´]/g, '')
+    .replace(/(^|\s)\|+($|\s)/gm, '$1$2')
+    .replace(/([가-힣])\|+/g, '$1')
+    .replace(/\|+([가-힣])/g, '$1')
+    .replace(/([A-Za-z]{2,})-\n([A-Za-z]{2,})/g, '$1$2')
+    .replace(/[ \t]+([,.?!:;)\]])/g, '$1')
+    .replace(/([(\[])[ \t]+/g, '$1')
+    .replace(/[ \t]{2,}/g, ' ')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
 export async function recognizeImagesLocally(
-  images: Array<{ previewUrl: string; name: string }>,
-  onProgress?: (label: string, percent: number) => void
+  images: Array<{ previewUrl: string; name: string; sourceFile?: File }>,
+  onProgress?: (label: string, percent: number) => void,
+  options: LocalOcrOptions = {}
 ): Promise<string> {
   if (images.length === 0) return '';
 
-  const { createWorker } = await import('tesseract.js');
+  const language: OcrLanguageMode = options.language ?? 'kor+eng';
+  const enhanceImage = options.enhanceImage ?? true;
+  const layoutMode: OcrLayoutMode = options.layoutMode ?? 'auto';
+
+  const { createWorker, PSM } = await import('tesseract.js');
   let activeIndex = 0;
 
-  const worker = await createWorker(['kor', 'eng'], undefined, {
+  const langs =
+    language === 'kor' ? 'kor' : language === 'eng' ? 'eng' : ['kor', 'eng'];
+
+  const worker = await createWorker(langs, undefined, {
     logger: (msg) => {
       if (msg.status === 'recognizing text' && typeof msg.progress === 'number') {
         const overall = Math.round(
           ((activeIndex + msg.progress) / Math.max(1, images.length)) * 100
         );
         onProgress?.(
-          `사진 ${activeIndex + 1} / ${images.length}장 글자 읽는 중...`,
+          `사진 ${activeIndex + 1} / ${images.length}장 글자 정밀 인식 중...`,
           overall
         );
       }
     },
   });
 
+  const psm =
+    layoutMode === 'block'
+      ? PSM.SINGLE_BLOCK
+      : layoutMode === 'column'
+      ? PSM.SINGLE_COLUMN
+      : PSM.AUTO;
+
   const texts: string[] = [];
   try {
+    await worker.setParameters({
+      tessedit_pageseg_mode: psm,
+      user_defined_dpi: '300',
+      preserve_interword_spaces: '1',
+    });
+
     for (let i = 0; i < images.length; i++) {
       activeIndex = i;
       onProgress?.(
-        `사진 ${i + 1} / ${images.length}장 글자 읽는 중...`,
+        `사진 ${i + 1} / ${images.length}장 화질 보정 중...`,
         Math.round((i / images.length) * 100)
       );
-      const result = await worker.recognize(images[i].previewUrl);
-      const cleaned = (result.data.text || '')
-        .replace(/[ \t]+/g, ' ')
-        .replace(/\n{3,}/g, '\n\n')
-        .trim();
+
+      const preparedUrl = await prepareOcrImageDataUrl(images[i], enhanceImage);
+
+      onProgress?.(
+        `사진 ${i + 1} / ${images.length}장 글자 정밀 인식 중...`,
+        Math.round((i / images.length) * 100)
+      );
+
+      let result;
+      try {
+        result = await worker.recognize(
+          preparedUrl,
+          { rotateAuto: true },
+          { text: true, blocks: true }
+        );
+      } catch {
+        result = await worker.recognize(preparedUrl, undefined, {
+          text: true,
+          blocks: true,
+        });
+      }
+
+      // Prefer confidence-filtered lines when blocks are available to discard border noise
+      let extracted = result.data.text || '';
+      if (Array.isArray(result.data.blocks) && result.data.blocks.length > 0) {
+        const keptParagraphs: string[] = [];
+        for (const block of result.data.blocks) {
+          for (const para of block.paragraphs || []) {
+            const keptLines: string[] = [];
+            for (const line of para.lines || []) {
+              const lineText = (line.text || '').trim();
+              if (!lineText) continue;
+              const hasReadable = /[가-힣A-Za-z0-9]{2,}/.test(lineText) || /[가-힣]/.test(lineText);
+              const words = line.words || [];
+              const maxWordConf =
+                words.length > 0
+                  ? Math.max(...words.map((w) => Number(w.confidence || 0)))
+                  : Number(line.confidence || 0);
+              // Drop ultra-low-confidence non-word border/shadow artifacts
+              if (!hasReadable && maxWordConf < 35) continue;
+              if (Number(line.confidence || 0) < 18 && lineText.length <= 2 && !/[가-힣]/.test(lineText)) {
+                continue;
+              }
+              keptLines.push(lineText);
+            }
+            if (keptLines.length > 0) {
+              keptParagraphs.push(keptLines.join('\n'));
+            }
+          }
+        }
+        if (keptParagraphs.length > 0) {
+          extracted = keptParagraphs.join('\n\n');
+        }
+      }
+
+      const cleaned = cleanOcrRecognizedText(extracted);
       if (cleaned) {
         texts.push(cleaned);
       }

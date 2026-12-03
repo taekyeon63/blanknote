@@ -5,6 +5,7 @@ export interface CompressedImageResult {
   data: string;
   previewUrl: string;
   sizeKB: number;
+  sourceFile?: File;
 }
 
 export async function compressStudyImage(
@@ -54,6 +55,7 @@ export async function compressStudyImage(
           data: base64,
           previewUrl: dataUrl,
           sizeKB,
+          sourceFile: file,
         });
       };
       img.src = String(reader.result);

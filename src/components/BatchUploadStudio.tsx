@@ -5,6 +5,7 @@ import {
   Camera,
   Check,
   Coins,
+  Cpu,
   FileText,
   ImagePlus,
   Loader2,
@@ -34,6 +35,8 @@ import {
   generateLocalWrongNotesQuiz,
   inferTitleAndSubjectFromText,
   recognizeImagesLocally,
+  type OcrLanguageMode,
+  type OcrLayoutMode,
 } from '../utils/localBlankGenerator';
 import {
   AddBlankItemButton,
@@ -143,6 +146,53 @@ const EXAM_FORMAT_OPTIONS: Array<{ id: ExamFormatPreset; label: string }> = [
   { id: 'ox', label: 'O/X 판별' },
 ];
 
+type AiEngineId =
+  | 'auto'
+  | 'specialized'
+  | 'gemini_lite'
+  | 'gemini'
+  | 'upstage'
+  | 'openai'
+  | 'claude'
+  | 'groq';
+
+interface AiProviderOption {
+  id: AiEngineId;
+  label: string;
+  badge?: string;
+  available: boolean;
+  description: string;
+}
+
+const DEFAULT_AI_PROVIDERS: AiProviderOption[] = [
+  {
+    id: 'auto',
+    label: '자동 최적 전환',
+    badge: '추천',
+    available: true,
+    description: '오류·혼잡 시 다른 AI와 2단계 특화 엔진으로 자동 전환해 안정적으로 출제합니다.',
+  },
+  {
+    id: 'specialized',
+    label: '글자 인식·빈칸 특화',
+    badge: '2단계 정밀',
+    available: true,
+    description: '1단계 사진 글자 정밀 판독 후 2단계 빈칸·시험 출제로 오타와 JSON 오류를 줄입니다.',
+  },
+  {
+    id: 'gemini_lite',
+    label: '고속 경량 AI',
+    available: true,
+    description: '빠른 응답과 여유로운 처리량으로 지연·오류를 최소화합니다.',
+  },
+  {
+    id: 'gemini',
+    label: '정밀 분석 AI',
+    available: true,
+    description: '복잡한 지문·수능형 보기를 정교하게 분석해 출제합니다.',
+  },
+];
+
 export const BatchUploadStudio: React.FC<BatchUploadStudioProps> = ({
   wrongNotes,
   userCoins,
@@ -166,11 +216,17 @@ export const BatchUploadStudio: React.FC<BatchUploadStudioProps> = ({
     if (!aiDisabled && !isRestricted && (isAdmin || userCoins >= 10)) return 'ai';
     return localDisabled ? 'photo' : 'photo';
   });
+  const [aiEngine, setAiEngine] = useState<AiEngineId>('auto');
+  const [aiProviders, setAiProviders] = useState<AiProviderOption[]>(DEFAULT_AI_PROVIDERS);
   const [quizStyle, setQuizStyle] = useState<QuizStyle>('blank');
   const [examFormat, setExamFormat] = useState<ExamFormatPreset>('mixed');
   const [images, setImages] = useState<CompressedImageResult[]>([]);
   const [aiSourceText, setAiSourceText] = useState('');
   const [localSourceText, setLocalSourceText] = useState('');
+  const [ocrLanguage, setOcrLanguage] = useState<OcrLanguageMode>('kor+eng');
+  const [ocrLayout, setOcrLayout] = useState<OcrLayoutMode>('auto');
+  const [ocrEnhance, setOcrEnhance] = useState(true);
+  const [showRecognizedEditor, setShowRecognizedEditor] = useState(false);
   const [isRunningOcr, setIsRunningOcr] = useState(false);
   const [ocrProgress, setOcrProgress] = useState<{ label: string; percent: number } | null>(null);
   const [title, setTitle] = useState('');
@@ -198,6 +254,21 @@ export const BatchUploadStudio: React.FC<BatchUploadStudioProps> = ({
       setSourceMode(localDisabled ? 'photo' : 'local');
     }
   }, [aiDisabled, localDisabled, sourceMode]);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch('/api/ai-providers')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { providers?: AiProviderOption[] } | null) => {
+        if (!cancelled && data && Array.isArray(data.providers) && data.providers.length > 0) {
+          setAiProviders(data.providers);
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const wrongSubjects = useMemo(() => {
     const set = new Set<string>();
@@ -316,9 +387,17 @@ export const BatchUploadStudio: React.FC<BatchUploadStudioProps> = ({
     setOcrProgress({ label: '사진 글자 추출 준비 중...', percent: 5 });
 
     try {
-      const recognized = await recognizeImagesLocally(targetImages, (label, percent) => {
-        setOcrProgress({ label, percent });
-      });
+      const recognized = await recognizeImagesLocally(
+        targetImages,
+        (label, percent) => {
+          setOcrProgress({ label, percent });
+        },
+        {
+          language: ocrLanguage,
+          enhanceImage: ocrEnhance,
+          layoutMode: ocrLayout,
+        }
+      );
 
       if (!recognized.trim()) {
         setError('사진에서 글자를 충분히 찾지 못했습니다. 더 선명한 사진을 올리거나 아래 입력 칸에 직접 적어 주세요.');
@@ -451,31 +530,36 @@ export const BatchUploadStudio: React.FC<BatchUploadStudioProps> = ({
       }
 
       setIsGenerating(true);
+      const activeProviderMeta = aiProviders.find((p) => p.id === aiEngine);
       setGenerationProgress(
         images.length > 0
-          ? `AI가 사진 ${images.length}장을 분석하여 문항을 출제하는 중...`
-          : 'AI가 입력한 본문을 분석하여 문항을 출제하는 중...'
+          ? `${activeProviderMeta?.label || 'AI'}로 사진 ${images.length}장을 분석하는 중...`
+          : `${activeProviderMeta?.label || 'AI'}로 본문을 분석하여 출제하는 중...`
       );
 
       try {
         const aggregatedItems: BlankItem[] = [];
+        const enginesUsed = new Set<string>();
         let suggestedTitle = title.trim();
         let suggestedSubject = subject.trim();
 
         if (images.length > 0) {
-          const BATCH_SIZE = 3;
+          const BATCH_SIZE = difficulty === 'hard' || difficulty === 'extreme' ? 1 : 2;
           const totalBatches = Math.ceil(images.length / BATCH_SIZE);
           for (let b = 0; b < totalBatches; b++) {
             const chunk = images.slice(b * BATCH_SIZE, (b + 1) * BATCH_SIZE);
             setGenerationProgress(
               totalBatches > 1
-                ? `AI 문항 출제 중 (${b + 1}/${totalBatches} 묶음)...`
+                ? `${activeProviderMeta?.label || 'AI'} 출제 중 (${b + 1}/${totalBatches} 묶음)...`
+                : aiEngine === 'specialized'
+                ? '1단계 글자 정밀 판독 후 2단계 빈칸을 구성하는 중...'
                 : 'AI가 핵심 문항과 빈칸을 출제하는 중...'
             );
             const res = await postJsonWithRetry<{
               title?: string;
               subject?: string;
               items?: BlankItem[];
+              engineUsed?: string;
             }>('/api/generate-quiz', {
               images: chunk.map((img) => ({ data: img.data, mimeType: img.mimeType })),
               sourceText: b === 0 && cleanAiText ? cleanAiText : undefined,
@@ -484,9 +568,11 @@ export const BatchUploadStudio: React.FC<BatchUploadStudioProps> = ({
               difficulty,
               quizStyle,
               examFormat,
+              aiEngine,
             });
             if (!suggestedTitle && res.title) suggestedTitle = res.title;
             if (!suggestedSubject && res.subject) suggestedSubject = res.subject;
+            if (res.engineUsed) enginesUsed.add(res.engineUsed);
             if (Array.isArray(res.items)) {
               aggregatedItems.push(...res.items);
             }
@@ -496,6 +582,7 @@ export const BatchUploadStudio: React.FC<BatchUploadStudioProps> = ({
             title?: string;
             subject?: string;
             items?: BlankItem[];
+            engineUsed?: string;
           }>('/api/generate-quiz', {
             images: [],
             sourceText: cleanAiText,
@@ -504,9 +591,11 @@ export const BatchUploadStudio: React.FC<BatchUploadStudioProps> = ({
             difficulty,
             quizStyle,
             examFormat,
+            aiEngine,
           });
           if (!suggestedTitle && res.title) suggestedTitle = res.title;
           if (!suggestedSubject && res.subject) suggestedSubject = res.subject;
+          if (res.engineUsed) enginesUsed.add(res.engineUsed);
           if (Array.isArray(res.items)) {
             aggregatedItems.push(...res.items);
           }
@@ -539,22 +628,25 @@ export const BatchUploadStudio: React.FC<BatchUploadStudioProps> = ({
         // Only deduct 10 coins AFTER AI generation succeeds (admins spend 0)
         await onSpendAiCoins(`AI ${quizStyle === 'exam' ? '실전 시험' : '빈칸 테스트'} 출제 (${finalTitle})`);
 
+        const engineSummary =
+          enginesUsed.size > 0 ? `[${Array.from(enginesUsed).join(' · ')}] ` : '';
+
         setTitle(finalTitle);
         setSubject(finalSubject);
         setGeneratedSourcePages(images.length);
         setDraftItems(normalizedItems);
         setNotice(
           isAdmin
-            ? `관리자 무제한 모드로 AI ${normalizedItems.length}문항을 출제했습니다. (코인 차감 없음)`
+            ? `${engineSummary}관리자 무제한 모드로 ${normalizedItems.length}문항을 출제했습니다. (코인 차감 없음)`
             : createMissionDoneToday
-            ? `10코인을 사용해 AI ${normalizedItems.length}문항을 출제했습니다. 아래에서 빈칸 위치·정답을 수정한 뒤 저장해 보세요.`
-            : `10코인을 사용해 AI ${normalizedItems.length}문항을 출제했습니다. 아래에서 빈칸 위치·정답을 수정한 뒤 저장하면 오늘 만들기 미션 +5코인이 적립됩니다.`
+            ? `${engineSummary}10코인을 사용해 ${normalizedItems.length}문항을 출제했습니다. 아래에서 빈칸 위치·정답을 수정한 뒤 저장해 보세요.`
+            : `${engineSummary}10코인을 사용해 ${normalizedItems.length}문항을 출제했습니다. 저장하면 오늘 만들기 미션 +5코인이 적립됩니다.`
         );
       } catch (err: unknown) {
         setError(
           formatUiError(
             err,
-            'AI 문제 출제 중 오류가 발생했습니다. 잠시 후 다시 시도하거나 무료 사진·직접 모드를 이용해 주세요.'
+            'AI 문제 출제 중 오류가 발생했습니다. 특화 2단계 모드로 재시도하거나 무료 사진·직접 모드를 이용해 주세요.'
           )
         );
       } finally {
@@ -573,9 +665,17 @@ export const BatchUploadStudio: React.FC<BatchUploadStudioProps> = ({
       setGenerationProgress(`사진 ${images.length}장에서 글자를 읽을 준비를 하는 중...`);
 
       try {
-        const recognizedText = await recognizeImagesLocally(images, (label, percent) => {
-          setGenerationProgress(`${label} (${percent}%)`);
-        });
+        const recognizedText = await recognizeImagesLocally(
+          images,
+          (label, percent) => {
+            setGenerationProgress(`${label} (${percent}%)`);
+          },
+          {
+            language: ocrLanguage,
+            enhanceImage: ocrEnhance,
+            layoutMode: ocrLayout,
+          }
+        );
 
         if (!recognizedText.trim()) {
           throw new Error(
@@ -623,9 +723,10 @@ export const BatchUploadStudio: React.FC<BatchUploadStudioProps> = ({
         setTitle(title.trim() || inferred.title);
         setSubject(subject.trim() || inferred.subject);
         setGeneratedSourcePages(images.length);
+        setShowRecognizedEditor(false);
         setDraftItems(normalizedItems);
         setNotice(
-          `사용량 제한 없이 사진 ${images.length}장에서 ${normalizedItems.length}개 문항을 생성했습니다. 아래에서 빈칸 위치나 보기 문항을 확인·수정할 수 있습니다.`
+          `사용량 제한 없이 사진 ${images.length}장에서 ${normalizedItems.length}개 문항을 생성했습니다. 오타가 있다면 아래에서 바로 수정하거나 '추출된 원문 확인·재생성'을 이용해 주세요.`
         );
       } catch (err: unknown) {
         setError(
@@ -848,9 +949,36 @@ export const BatchUploadStudio: React.FC<BatchUploadStudioProps> = ({
       {error && (
         <div
           role="alert"
-          className="rounded-xl border border-red-200 dark:border-red-900 bg-red-50 dark:bg-red-950/40 px-4 py-3 text-sm text-red-700 dark:text-red-300"
+          className="rounded-xl border border-red-200 dark:border-red-900 bg-red-50 dark:bg-red-950/40 px-4 py-3 text-sm text-red-700 dark:text-red-300 space-y-2.5"
         >
-          {error}
+          <p>{error}</p>
+          {sourceMode === 'ai' && !draftItems && (
+            <div className="flex flex-wrap items-center gap-2">
+              {aiEngine !== 'specialized' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAiEngine('specialized');
+                    setError(null);
+                    setNotice('글자 인식·빈칸 특화(2단계 정밀) 엔진으로 전환했습니다. 다시 출제 버튼을 눌러 보세요.');
+                  }}
+                  className="rounded-lg border border-red-300 dark:border-red-800 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs font-semibold text-red-700 dark:text-red-300 hover:bg-red-100/60"
+                >
+                  글자 인식·빈칸 특화 모드로 전환
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setSourceMode('photo');
+                  setError(null);
+                }}
+                className="rounded-lg bg-blue-600 hover:bg-blue-700 text-white px-3 py-1.5 text-xs font-semibold"
+              >
+                코인 없이 무료 사진 자동 인식 쓰기
+              </button>
+            </div>
+          )}
         </div>
       )}
 
@@ -889,63 +1017,119 @@ export const BatchUploadStudio: React.FC<BatchUploadStudioProps> = ({
             {(sourceMode === 'photo' || sourceMode === 'ai') ? (
               <>
                 {sourceMode === 'ai' && (
-                  <div
-                    className={`rounded-2xl border p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
-                      isAdmin
-                        ? 'border-blue-200 dark:border-blue-900 bg-blue-50/60 dark:bg-blue-950/30'
-                        : isRestricted || !hasEnoughAiCoins
-                        ? 'border-amber-200 dark:border-amber-900 bg-amber-50/70 dark:bg-amber-950/30'
-                        : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900'
-                    }`}
-                  >
-                    <div className="flex items-start gap-2.5">
-                      {!isAdmin && (isRestricted || !hasEnoughAiCoins) ? (
-                        <Lock className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
-                      ) : (
-                        <Coins className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0 mt-0.5" />
-                      )}
-                      <div className="space-y-0.5 text-xs">
-                        <p className="font-semibold text-slate-900 dark:text-slate-100 tabular-nums">
-                          {isAdmin
-                            ? '관리자 전용 무제한 AI 출제 (코인 차감 없음)'
-                            : isRestricted
-                            ? '계정 기능 제한 상태 · AI 출제를 이용할 수 없습니다'
-                            : hasEnoughAiCoins
-                            ? `AI 빈칸 테스트 출제 가능 (1회 10코인 차감 · 현재 ${userCoins}코인)`
-                            : `보유 ${userCoins}코인 · AI 출제에는 10코인이 필요합니다`}
-                        </p>
-                        <p className="text-slate-600 dark:text-slate-400">
-                          {isAdmin
-                            ? '사진이나 본문을 올리면 AI가 문맥과 핵심 개념을 정밀하게 분석해 빈칸·실전 문제를 출제합니다.'
-                            : !hasEnoughAiCoins
-                            ? '빈칸 만들기, 질문·답변 등 미션당 하루 1회 +5코인씩 적립됩니다. 지금 바로 무료 사진·직접 모드를 이용할 수도 있습니다.'
-                            : createMissionDoneToday
-                            ? '생성 성공 시에만 10코인이 차감됩니다. (오늘 만들기 미션 +5코인은 이미 수령 완료)'
-                            : '생성 성공 시에만 10코인이 차감되며, 오늘 첫 저장 시 만들기 미션 +5코인이 적립됩니다 (미션당 하루 1회).'}
-                        </p>
+                  <>
+                    <div
+                      className={`rounded-2xl border p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+                        isAdmin
+                          ? 'border-blue-200 dark:border-blue-900 bg-blue-50/60 dark:bg-blue-950/30'
+                          : isRestricted || !hasEnoughAiCoins
+                          ? 'border-amber-200 dark:border-amber-900 bg-amber-50/70 dark:bg-amber-950/30'
+                          : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900'
+                      }`}
+                    >
+                      <div className="flex items-start gap-2.5">
+                        {!isAdmin && (isRestricted || !hasEnoughAiCoins) ? (
+                          <Lock className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                        ) : (
+                          <Coins className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0 mt-0.5" />
+                        )}
+                        <div className="space-y-0.5 text-xs">
+                          <p className="font-semibold text-slate-900 dark:text-slate-100 tabular-nums">
+                            {isAdmin
+                              ? '관리자 전용 무제한 AI 출제 (코인 차감 없음)'
+                              : isRestricted
+                              ? '계정 기능 제한 상태 · AI 출제를 이용할 수 없습니다'
+                              : hasEnoughAiCoins
+                              ? `AI 빈칸 테스트 출제 가능 (1회 10코인 차감 · 현재 ${userCoins}코인)`
+                              : `보유 ${userCoins}코인 · AI 출제에는 10코인이 필요합니다`}
+                          </p>
+                          <p className="text-slate-600 dark:text-slate-400">
+                            {isAdmin
+                              ? '사진이나 본문을 올리면 선택한 AI 또는 2단계 특화 파이프라인으로 빈칸·실전 문제를 출제합니다.'
+                              : !hasEnoughAiCoins
+                              ? '빈칸 만들기, 질문·답변 등 미션당 하루 1회 +5코인씩 적립됩니다. 지금 바로 무료 사진·직접 모드를 이용할 수도 있습니다.'
+                              : createMissionDoneToday
+                              ? '생성 성공 시에만 10코인이 차감됩니다. (오늘 만들기 미션 +5코인은 이미 수령 완료)'
+                              : '생성 성공 시에만 10코인이 차감되며, 오늘 첫 저장 시 만들기 미션 +5코인이 적립됩니다 (미션당 하루 1회).'}
+                          </p>
+                        </div>
                       </div>
-                    </div>
-                    {!isAdmin && !hasEnoughAiCoins && (
-                      <div className="flex items-center gap-2 shrink-0">
-                        {onGoMissions && (
+                      {!isAdmin && !hasEnoughAiCoins && (
+                        <div className="flex items-center gap-2 shrink-0">
+                          {onGoMissions && (
+                            <button
+                              type="button"
+                              onClick={onGoMissions}
+                              className="rounded-xl bg-amber-600 hover:bg-amber-700 text-white px-3 py-1.5 text-xs font-semibold whitespace-nowrap"
+                            >
+                              미션 확인하기
+                            </button>
+                          )}
                           <button
                             type="button"
-                            onClick={onGoMissions}
-                            className="rounded-xl bg-amber-600 hover:bg-amber-700 text-white px-3 py-1.5 text-xs font-semibold whitespace-nowrap"
+                            onClick={() => setSourceMode('photo')}
+                            className="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 whitespace-nowrap"
                           >
-                            미션 확인하기
+                            무료 모드 쓰기
                           </button>
-                        )}
-                        <button
-                          type="button"
-                          onClick={() => setSourceMode('photo')}
-                          className="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 whitespace-nowrap"
-                        >
-                          무료 모드 쓰기
-                        </button>
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 space-y-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <Cpu className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
+                          <span className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                            AI 출제 엔진 · 문서 특화 파이프라인
+                          </span>
+                        </div>
+                        <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                          서버 연결 기준
+                        </span>
                       </div>
-                    )}
-                  </div>
+
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                        {aiProviders.map((provider) => {
+                          const selected = aiEngine === provider.id;
+                          return (
+                            <button
+                              key={provider.id}
+                              type="button"
+                              disabled={!provider.available}
+                              onClick={() => setAiEngine(provider.id)}
+                              className={`text-left rounded-xl border px-3 py-2 transition-colors min-h-[54px] flex flex-col justify-between ${
+                                !provider.available
+                                  ? 'border-slate-200/70 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-slate-400 dark:text-slate-600 cursor-not-allowed opacity-70'
+                                  : selected
+                                  ? 'border-blue-600 bg-blue-50/90 dark:bg-blue-950/50 text-blue-800 dark:text-blue-200 ring-1 ring-blue-600/30'
+                                  : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:border-blue-400'
+                              }`}
+                            >
+                              <div className="flex items-center justify-between gap-1">
+                                <span className="text-xs font-semibold leading-tight truncate">
+                                  {provider.label}
+                                </span>
+                                {provider.badge && provider.available && (
+                                  <span className="shrink-0 rounded bg-blue-100 dark:bg-blue-900/60 px-1.5 py-0.5 text-[10px] font-semibold text-blue-700 dark:text-blue-300">
+                                    {provider.badge}
+                                  </span>
+                                )}
+                              </div>
+                              <span className="text-[10px] text-slate-500 dark:text-slate-400 mt-1">
+                                {provider.available ? (selected ? '선택됨' : '사용 가능') : '서버 키 미등록'}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+                        {aiProviders.find((p) => p.id === aiEngine)?.description ||
+                          '오류 발생 시 다른 AI와 2단계 글자 인식 특화 파이프라인으로 자동 전환됩니다.'}
+                      </p>
+                    </div>
+                  </>
                 )}
                 <div
                   onDragOver={(e) => {
@@ -1088,6 +1272,89 @@ export const BatchUploadStudio: React.FC<BatchUploadStudioProps> = ({
                   </div>
                 )}
 
+                {sourceMode === 'photo' && (
+                  <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-5 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+                        사진 글자 인식 정확도 설정
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setOcrEnhance((v) => !v)}
+                        className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                          ocrEnhance
+                            ? 'border-blue-600 bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300'
+                            : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400'
+                        }`}
+                      >
+                        {ocrEnhance ? '선명·그림자 보정 ON' : '원본 그대로 인식'}
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div className="space-y-1">
+                        <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                          인식 언어
+                        </span>
+                        <div className="grid grid-cols-3 gap-1.5">
+                          {(
+                            [
+                              { id: 'kor+eng', label: '한글+영어' },
+                              { id: 'kor', label: '한국어만' },
+                              { id: 'eng', label: '영어만' },
+                            ] as const
+                          ).map((opt) => (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              onClick={() => setOcrLanguage(opt.id)}
+                              className={`rounded-lg border px-2 py-1.5 text-xs font-medium transition-colors ${
+                                ocrLanguage === opt.id
+                                  ? 'border-blue-600 bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300'
+                                  : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                              }`}
+                            >
+                              {opt.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      <div className="space-y-1">
+                        <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                          문서 형태
+                        </span>
+                        <div className="grid grid-cols-3 gap-1.5">
+                          {(
+                            [
+                              { id: 'auto', label: '자동 배치' },
+                              { id: 'block', label: '한 문단' },
+                              { id: 'column', label: '세로 1열' },
+                            ] as const
+                          ).map((opt) => (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              onClick={() => setOcrLayout(opt.id)}
+                              className={`rounded-lg border px-2 py-1.5 text-xs font-medium transition-colors ${
+                                ocrLayout === opt.id
+                                  ? 'border-blue-600 bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300'
+                                  : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                              }`}
+                            >
+                              {opt.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+                      한글 위주 프린트·교과서는 <strong>한국어만</strong>, 부분만 찍은 사진은 <strong>한 문단</strong>으로 설정하면 오타가 크게 줄어듭니다.
+                    </p>
+                  </div>
+                )}
+
                 {sourceMode === 'ai' && (
                   <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-5 space-y-2">
                     <div className="flex items-center justify-between text-xs">
@@ -1171,6 +1438,63 @@ export const BatchUploadStudio: React.FC<BatchUploadStudioProps> = ({
                     </div>
                   </div>
                 )}
+
+                <div className="rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200/80 dark:border-slate-800 p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {(
+                      [
+                        { id: 'kor+eng', label: '한글+영어' },
+                        { id: 'kor', label: '한국어만' },
+                        { id: 'eng', label: '영어만' },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setOcrLanguage(opt.id)}
+                        className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                          ocrLanguage === opt.id
+                            ? 'border-blue-600 bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300'
+                            : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                    <span className="text-slate-300 dark:text-slate-700 mx-0.5">|</span>
+                    {(
+                      [
+                        { id: 'auto', label: '자동 배치' },
+                        { id: 'block', label: '한 문단' },
+                        { id: 'column', label: '세로 1열' },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setOcrLayout(opt.id)}
+                        className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                          ocrLayout === opt.id
+                            ? 'border-blue-600 bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300'
+                            : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setOcrEnhance((v) => !v)}
+                    className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                      ocrEnhance
+                        ? 'border-blue-600 bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300'
+                        : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400'
+                    }`}
+                  >
+                    {ocrEnhance ? '선명 보정 ON' : '원본 그대로'}
+                  </button>
+                </div>
 
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between text-xs">
@@ -1616,6 +1940,59 @@ export const BatchUploadStudio: React.FC<BatchUploadStudioProps> = ({
                 />
               </div>
             </div>
+
+            {sourceMode === 'photo' && localSourceText.trim().length > 0 && (
+              <div className="pt-2 border-t border-slate-100 dark:border-slate-800 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowRecognizedEditor((v) => !v)}
+                    className="inline-flex items-center gap-1.5 text-xs font-semibold text-blue-600 dark:text-blue-400 hover:underline"
+                  >
+                    <ScanText className="w-3.5 h-3.5" />
+                    {showRecognizedEditor ? '추출된 원문 접기' : '사진에서 읽은 원문 확인·오타 수정 후 다시 출제'}
+                  </button>
+                </div>
+
+                {showRecognizedEditor && (
+                  <div className="space-y-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 p-3.5">
+                    <textarea
+                      rows={6}
+                      value={localSourceText}
+                      onChange={(e) => setLocalSourceText(e.target.value)}
+                      className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs leading-relaxed text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                    />
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                        오타를 고치거나 [핵심단어]에 대괄호를 친 뒤 다시 출제할 수 있습니다.
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const rebuilt =
+                            quizStyle === 'exam'
+                              ? generateLocalExamItems(localSourceText, difficulty, examFormat)
+                              : generateLocalBlankItems(localSourceText, difficulty);
+                          if (rebuilt.length === 0) {
+                            setError('수정한 본문에서 문항을 만들지 못했습니다. 최소 6글자 이상 문장을 남겨 주세요.');
+                            return;
+                          }
+                          setError(null);
+                          setDraftItems(
+                            rebuilt.slice(0, 80).map((it, i) => ({ ...it, id: `item_${i + 1}` }))
+                          );
+                          setShowRecognizedEditor(false);
+                          setNotice('수정한 원문을 바탕으로 문항을 다시 생성했습니다.');
+                        }}
+                        className="rounded-lg bg-blue-600 hover:bg-blue-700 text-white px-3.5 py-1.5 text-xs font-semibold"
+                      >
+                        수정한 원문으로 다시 출제
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
 
           <div className="space-y-3">
