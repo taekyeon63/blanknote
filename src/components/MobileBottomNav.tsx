@@ -1,5 +1,5 @@
 import React from 'react';
-import { BarChart3, BookOpen, Camera, FileWarning, Globe, Smartphone } from 'lucide-react';
+import { BarChart3, BookOpen, Camera, FileWarning, Globe, Megaphone, Swords } from 'lucide-react';
 import type { AppView } from '../types';
 
 interface MobileBottomNavProps {
@@ -19,12 +19,13 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
     icon: React.FC<{ className?: string }>;
     badge?: number;
   }> = [
-    { id: 'dashboard', label: '대시보드', icon: BarChart3 },
+    { id: 'dashboard', label: '홈', icon: BarChart3 },
     { id: 'create', label: '만들기', icon: Camera },
     { id: 'library', label: '보관함', icon: BookOpen },
-    { id: 'community', label: '커뮤니티', icon: Globe },
     { id: 'wrong-notes', label: '오답', icon: FileWarning, badge: activeWrongCount },
-    { id: 'sync', label: '동기화', icon: Smartphone },
+    { id: 'community', label: '커뮤니티', icon: Globe },
+    { id: 'arena', label: '대결', icon: Swords },
+    { id: 'events', label: '이벤트', icon: Megaphone },
   ];
 
   return (
@@ -32,7 +33,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
       aria-label="모바일 하단 탐색"
       className="md:hidden fixed bottom-0 left-0 right-0 z-40 border-t border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-950/95 backdrop-blur-md pb-safe"
     >
-      <div className="grid grid-cols-6 h-[60px] items-center">
+      <div className="grid grid-cols-7 h-[60px] items-center">
         {tabs.map((tab) => {
           const Icon = tab.icon;
           const active = activeView === tab.id;

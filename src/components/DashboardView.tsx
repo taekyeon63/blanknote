@@ -1,15 +1,20 @@
 import React, { useMemo, useState } from 'react';
 import {
+  Award,
   CheckCircle2,
   Coins,
   Flame,
   HelpCircle,
+  Megaphone,
   MessageSquare,
   Plus,
+  Swords,
+  Trophy,
 } from 'lucide-react';
 import type {
   BlankTest,
   CoinTransaction,
+  LearnerProfile,
   QnaAnswer,
   QnaQuestion,
   StudyLog,
@@ -19,10 +24,14 @@ import type {
 } from '../types';
 import { getLocalDateKey } from '../utils/koreanNormalize';
 import { getTxDateKey } from '../hooks/useSyncedStudyData';
+import { calculateLevelProgress, calculateTierProgress } from '../utils/progression';
 
 interface DashboardViewProps {
   profile: UserProfile | null;
   userAccount: UserAccount | null;
+  myLearnerProfile?: LearnerProfile | null;
+  activeEventsCount?: number;
+  openBattlesCount?: number;
   isAdmin?: boolean;
   tests: BlankTest[];
   wrongNotes: WrongNote[];
@@ -37,12 +46,17 @@ interface DashboardViewProps {
   onGoCreate: () => void;
   onGoQna: () => void;
   onGoWrongNotes: () => void;
+  onGoArena?: () => void;
+  onGoEvents?: () => void;
   onStartStudy: (test: BlankTest, mode: 'memorize' | 'test') => void;
 }
 
 export const DashboardView: React.FC<DashboardViewProps> = ({
   profile,
   userAccount,
+  myLearnerProfile = null,
+  activeEventsCount = 0,
+  openBattlesCount = 0,
   isAdmin = false,
   tests,
   wrongNotes,
@@ -57,6 +71,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   onGoCreate,
   onGoQna,
   onGoWrongNotes,
+  onGoArena,
+  onGoEvents,
   onStartStudy,
 }) => {
   const [chartDays, setChartDays] = useState<7 | 14>(7);
@@ -342,6 +358,105 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </button>
         </div>
       </div>
+
+      {/* XP Level, SP Tier & Quick Arena/Events Strip */}
+      {(() => {
+        const lvl = calculateLevelProgress(myLearnerProfile?.xp || 0);
+        const tier = calculateTierProgress(myLearnerProfile?.sp || 0);
+        return (
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-5 space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold text-slate-600 dark:text-slate-300">
+                  경험치 레벨 (XP)
+                </span>
+                <span className="text-base font-bold font-mono-nums text-indigo-600 dark:text-indigo-400">
+                  Lv.{lvl.level}
+                </span>
+              </div>
+              <div className="h-2 w-full rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+                <div
+                  className="h-full bg-indigo-600 dark:bg-indigo-500 rounded-full transition-all"
+                  style={{ width: `${lvl.progressPercent}%` }}
+                />
+              </div>
+              <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400 font-mono-nums">
+                <span>{lvl.xp.toLocaleString()} XP</span>
+                <span>
+                  다음 레벨까지 {(lvl.nextLevelRequiredXp - lvl.currentLevelXp).toLocaleString()} XP
+                </span>
+              </div>
+            </div>
+
+            <div className={`rounded-2xl border p-4 sm:p-5 space-y-2 ${tier.definition.surfaceClass}`}>
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
+                  <Award className={`w-3.5 h-3.5 ${tier.definition.textClass}`} />
+                  Study Point 등급 (SP)
+                </span>
+                <span className={`text-base font-bold ${tier.definition.textClass}`}>
+                  {tier.definition.label}
+                </span>
+              </div>
+              <div className="h-2 w-full rounded-full bg-slate-200/80 dark:bg-slate-800 overflow-hidden">
+                <div
+                  className={`h-full rounded-full transition-all ${tier.definition.accentBarClass}`}
+                  style={{ width: `${tier.progressPercent}%` }}
+                />
+              </div>
+              <div className="flex items-center justify-between text-xs text-slate-600 dark:text-slate-300 font-mono-nums">
+                <span>{tier.sp.toLocaleString()} SP</span>
+                <span>
+                  {tier.nextTier
+                    ? `${tier.nextTier.label}까지 ${tier.spNeededForNext.toLocaleString()} SP`
+                    : '최고 등급 달성'}
+                </span>
+              </div>
+            </div>
+
+            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-5 flex flex-col justify-between gap-3">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-semibold text-slate-600 dark:text-slate-300">
+                  대결 · 랭킹 · 이벤트
+                </span>
+                <span className="font-mono-nums text-slate-500 dark:text-slate-400">
+                  대결 {myLearnerProfile?.battleWins || 0}승 {myLearnerProfile?.battleLosses || 0}패
+                </span>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                {onGoArena && (
+                  <button
+                    type="button"
+                    onClick={onGoArena}
+                    className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-indigo-200 dark:border-indigo-800 bg-indigo-50/80 dark:bg-indigo-950/40 hover:bg-indigo-100 dark:hover:bg-indigo-950/60 px-3 py-2 text-xs font-semibold text-indigo-700 dark:text-indigo-300 cursor-pointer"
+                  >
+                    <Swords className="w-3.5 h-3.5 shrink-0" />
+                    <span>대결·랭킹</span>
+                    {openBattlesCount > 0 && (
+                      <span className="font-mono-nums">({openBattlesCount})</span>
+                    )}
+                  </button>
+                )}
+                {onGoEvents && (
+                  <button
+                    type="button"
+                    onClick={onGoEvents}
+                    className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 hover:bg-slate-100 dark:hover:bg-slate-800 px-3 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer"
+                  >
+                    <Megaphone className="w-3.5 h-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
+                    <span>이벤트</span>
+                    {activeEventsCount > 0 && (
+                      <span className="font-mono-nums text-amber-600 dark:text-amber-400">
+                        ({activeEventsCount})
+                      </span>
+                    )}
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {editingGoal && (
         <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 flex flex-wrap items-end gap-4">

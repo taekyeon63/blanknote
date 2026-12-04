@@ -11,6 +11,9 @@
 8. **Maintenance Lock Enforcement**: When `/systemSettings/maintenance` sets `globalMaintenance == true` or `disableCommunity == true`, non-admin writes to `/communityPosts`, `/qnaQuestions`, and `/qnaAnswers` are blocked at the database layer.
 9. **Q&A Relational Integrity & Anti-Spoofing**: Creating a `/qnaAnswers/{answerId}` document requires verifying `exists()` and `get()` on `/qnaQuestions/$(incoming().questionId)` (which must be `'public'` unless caller is an admin). Regular users can never set `isAdminReply: true` on create or update.
 10. **Q&A Resolved Terminal Lock**: Once a `/qnaQuestions/{questionId}` reaches `status == 'resolved'`, non-admin owners can no longer mutate it (admins retain override to moderate or reopen).
+11. **Non-PII Competitive Leaderboard (`/learnerProfiles`)**: User emails stay isolated in `/userAccounts` and `/users/{userId}/private`. Public leaderboard rankings read strictly from `/learnerProfiles/{userId}` with bounded per-write XP (`+250`) and SP (`+200`) increments.
+12. **Admin-Only Events (`/events`)**: Only verified admins can create, update, pin, hide, or delete events; non-admins can only read `visibility == 'public'` events.
+13. **Action-Based & Terminal-Locked Friend Battles (`/battles`)**: Battle updates validate state transitions (`waiting` → `in_progress` join, per-player single-submit score updates, and terminal lock once `status == 'completed'` so scores/`winnerId` cannot be rewritten and rewards can only be claimed once per participant).
 
 ## 2. The "Dirty Dozen" Attack Payloads (All MUST Return PERMISSION_DENIED)
 1. **Identity Spoofing on Test Create**: `{ ownerId: "victim_uid", ... }` signed in as `attacker_uid`.

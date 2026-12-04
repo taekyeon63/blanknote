@@ -215,16 +215,124 @@ export interface SyncMetadataState {
   lastSyncedAt: number | null;
 }
 
+export type StudyTierId =
+  | 'bronze_3'
+  | 'bronze_2'
+  | 'bronze_1'
+  | 'silver_3'
+  | 'silver_2'
+  | 'silver_1'
+  | 'gold_3'
+  | 'gold_2'
+  | 'gold_1'
+  | 'platinum_3'
+  | 'platinum_2'
+  | 'platinum_1'
+  | 'diamond_3'
+  | 'diamond_2'
+  | 'diamond_1'
+  | 'master'
+  | 'grandmaster'
+  | 'challenger'
+  | 'bronze'
+  | 'silver'
+  | 'gold'
+  | 'platinum'
+  | 'diamond';
+
+export interface LearnerProfile {
+  id: string;
+  ownerId: string;
+  displayName: string;
+  friendCode: string;
+  xp: number;
+  level: number;
+  sp: number;
+  tier: StudyTierId;
+  battleWins: number;
+  battleLosses: number;
+  battlePlayed: number;
+  totalStudiedBlanks: number;
+  testsCreated: number;
+  visibility: 'public' | 'hidden';
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface FriendConnection {
+  id: string;
+  ownerId: string;
+  friendUid: string;
+  friendCode: string;
+  displayName: string;
+  createdAt?: unknown;
+}
+
+export type EventCategory = 'notice' | 'challenge' | 'reward' | 'battle';
+
+export interface AppEvent {
+  id: string;
+  authorId: string;
+  authorName: string;
+  title: string;
+  category: EventCategory;
+  summary: string;
+  content: string;
+  rewardText: string;
+  startDate: string;
+  endDate: string;
+  pinned: boolean;
+  visibility: 'public' | 'hidden';
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export type FriendBattleStatus = 'waiting' | 'in_progress' | 'completed';
+
+export interface FriendBattle {
+  id: string;
+  inviteCode: string;
+  isPublic: boolean;
+  visibility: 'public' | 'hidden';
+  creatorId: string;
+  creatorName: string;
+  creatorLevel: number;
+  creatorTier: StudyTierId;
+  opponentId: string;
+  opponentName: string;
+  opponentLevel: number;
+  opponentTier: StudyTierId | '';
+  targetFriendId: string;
+  testTitle: string;
+  subject: string;
+  questionCount: number;
+  items: BlankItem[];
+  status: FriendBattleStatus;
+  creatorSubmitted: boolean;
+  creatorScore: number;
+  creatorCorrect: number;
+  creatorDurationSec: number;
+  opponentSubmitted: boolean;
+  opponentScore: number;
+  opponentCorrect: number;
+  opponentDurationSec: number;
+  winnerId: string;
+  creatorRewardClaimed: boolean;
+  opponentRewardClaimed: boolean;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
 export type AppView =
   | 'dashboard'
   | 'create'
   | 'library'
   | 'wrong-notes'
   | 'community'
+  | 'arena'
+  | 'events'
   | 'sync'
   | 'study'
   | 'admin';
 
 export type QuizDifficulty = 'easy' | 'medium' | 'hard' | 'extreme';
-
-

@@ -33,6 +33,9 @@ import { SharedTestViewer } from './components/SharedTestViewer';
 import { AdminView } from './components/AdminView';
 import { TestEditorModal } from './components/TestEditorModal';
 import { TutorialModal } from './components/TutorialModal';
+import { EventsView } from './components/EventsView';
+import { ArenaView } from './components/ArenaView';
+import { calculateTierProgress } from './utils/progression';
 
 function MainAppShell() {
   const {
@@ -62,8 +65,17 @@ function MainAppShell() {
     allQnaAnswers,
     coinTransactions,
     allUserAccounts,
+    allLearnerProfiles,
+    leaderboardProfiles,
+    myLearnerProfile,
+    friends,
+    events,
+    allEvents,
+    battles,
     lastRewardNotice,
     dismissRewardNotice,
+    lastProgressionNotice,
+    dismissProgressionNotice,
     maintenanceConfig,
     adminRoles,
     loading,
@@ -97,6 +109,19 @@ function MainAppShell() {
     spendAiCoins,
     adminUpdateUserAccount,
     adminLookupUserAccount,
+    addFriendByCode,
+    removeFriend,
+    createEvent,
+    updateEvent,
+    deleteEvent,
+    createBattle,
+    joinBattle,
+    joinBattleByInviteCode,
+    submitBattleResult,
+    claimBattleReward,
+    cancelBattle,
+    adminUpdateLearnerProfile,
+    syncAllRegisteredMembersToLeaderboard,
   } = useSyncedStudyData();
 
   const [activeView, setActiveView] = useState<AppView>('dashboard');
@@ -154,6 +179,15 @@ function MainAppShell() {
     }, 4500);
     return () => window.clearTimeout(timer);
   }, [lastRewardNotice, dismissRewardNotice]);
+
+  // Auto-dismiss progression toast
+  useEffect(() => {
+    if (!lastProgressionNotice) return;
+    const timer = window.setTimeout(() => {
+      dismissProgressionNotice();
+    }, 5000);
+    return () => window.clearTimeout(timer);
+  }, [lastProgressionNotice, dismissProgressionNotice]);
 
   const clearShareUrl = () => {
     setShareIdParam(null);
@@ -506,6 +540,8 @@ function MainAppShell() {
         userPreviewMode={userPreviewMode}
         onToggleUserPreview={() => (userPreviewMode ? exitUserPreview(false) : enterUserPreview())}
         coins={effectiveCoins}
+        level={myLearnerProfile?.level || 1}
+        tierLabel={calculateTierProgress(myLearnerProfile?.sp || 0).definition.label}
         accountStatus={effectiveAccountStatus}
         onOpenTutorial={() => setTutorialOpen(true)}
       />
@@ -544,6 +580,22 @@ function MainAppShell() {
           <DashboardView
             profile={profile}
             userAccount={effectiveUserAccount}
+            myLearnerProfile={myLearnerProfile}
+            activeEventsCount={events.filter((ev) => {
+              const t = getLocalDateKey();
+              return ev.startDate <= t && t <= ev.endDate;
+            }).length}
+            openBattlesCount={battles.filter(
+              (b) =>
+                (b.status === 'waiting' &&
+                  b.opponentId === '' &&
+                  b.creatorId !== user.uid &&
+                  (b.targetFriendId === '' || b.targetFriendId === user.uid)) ||
+                ((b.creatorId === user.uid || b.opponentId === user.uid) &&
+                  b.status === 'completed' &&
+                  ((b.creatorId === user.uid && !b.creatorRewardClaimed) ||
+                    (b.opponentId === user.uid && !b.opponentRewardClaimed)))
+            ).length}
             isAdmin={effectiveIsAdmin}
             tests={tests}
             wrongNotes={wrongNotes}
@@ -564,6 +616,8 @@ function MainAppShell() {
               setActiveView('community');
             }}
             onGoWrongNotes={() => setActiveView('wrong-notes')}
+            onGoArena={() => setActiveView('arena')}
+            onGoEvents={() => setActiveView('events')}
             onStartStudy={handleStartStudy}
           />
         )}
@@ -704,6 +758,47 @@ function MainAppShell() {
             />
           ))}
 
+        {activeView === 'arena' && (
+          <div className="max-w-7xl mx-auto">
+            <ArenaView
+              currentUserId={user.uid}
+              currentUserName={profile?.displayName || user.displayName || '학습자'}
+              myTests={tests}
+              myLearnerProfile={myLearnerProfile}
+              leaderboardProfiles={leaderboardProfiles}
+              friends={friends}
+              battles={battles}
+              onGoCreateTest={() => setActiveView('create')}
+              onAddFriendByCode={addFriendByCode}
+              onRemoveFriend={removeFriend}
+              onCreateBattle={async (params) => {
+                if (isRestrictedUser) {
+                  throw new Error('기능이 제한된 계정은 대결방 생성이 제한됩니다.');
+                }
+                return createBattle(params);
+              }}
+              onJoinBattle={joinBattle}
+              onJoinBattleByCode={joinBattleByInviteCode}
+              onSubmitBattleResult={submitBattleResult}
+              onClaimBattleReward={claimBattleReward}
+              onCancelBattle={cancelBattle}
+            />
+          </div>
+        )}
+
+        {activeView === 'events' && (
+          <div className="max-w-7xl mx-auto">
+            <EventsView
+              events={events}
+              allEvents={allEvents}
+              isAdmin={effectiveIsAdmin}
+              onCreateEvent={createEvent}
+              onUpdateEvent={updateEvent}
+              onDeleteEvent={deleteEvent}
+            />
+          </div>
+        )}
+
         {activeView === 'sync' && (
           <MobileSyncHub
             syncState={syncState}
@@ -725,6 +820,8 @@ function MainAppShell() {
             allQnaQuestions={isPrimaryAdmin ? allQnaQuestions : qnaQuestions}
             allQnaAnswers={isPrimaryAdmin ? allQnaAnswers : qnaAnswers}
             allUserAccounts={allUserAccounts}
+            allLearnerProfiles={allLearnerProfiles}
+            allEvents={allEvents}
             adminRoles={adminRoles}
             onSaveMaintenance={saveMaintenanceConfig}
             onUpdatePost={adminUpdateCommunityPost}
@@ -737,6 +834,11 @@ function MainAppShell() {
             onDeleteQnaAnswer={deleteQnaAnswer}
             onUpdateUserAccount={adminUpdateUserAccount}
             onLookupUserAccount={adminLookupUserAccount}
+            onCreateEvent={createEvent}
+            onUpdateEvent={updateEvent}
+            onDeleteEvent={deleteEvent}
+            onUpdateLearnerProfile={adminUpdateLearnerProfile}
+            onSyncLeaderboardMembers={isPrimaryAdmin ? syncAllRegisteredMembersToLeaderboard : undefined}
             onGrantAdmin={grantAdminRole}
             onRevokeAdmin={revokeAdminRole}
             onEnterUserPreview={enterUserPreview}
@@ -858,30 +960,67 @@ function MainAppShell() {
 
       <OfflineIndicator />
 
-      {lastRewardNotice && (
-        <div
-          role="status"
-          className="fixed bottom-20 md:bottom-6 right-4 sm:right-6 z-40 max-w-sm rounded-2xl border border-emerald-200 dark:border-emerald-800 bg-white dark:bg-slate-900 shadow-xl px-4 py-3 flex items-center gap-3"
-        >
-          <div className="w-9 h-9 rounded-xl bg-amber-50 dark:bg-amber-950/50 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
-            <Coins className="w-5 h-5" />
-          </div>
-          <div className="min-w-0 flex-1">
-            <p className="text-xs font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">
-              미션 달성 · +{lastRewardNotice.amount}코인 적립
-            </p>
-            <p className="text-xs text-slate-600 dark:text-slate-300 truncate mt-0.5">
-              {lastRewardNotice.message}
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={dismissRewardNotice}
-            aria-label="알림 닫기"
-            className="p-1 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
-          >
-            <X className="w-4 h-4" />
-          </button>
+      {(lastRewardNotice || lastProgressionNotice) && (
+        <div className="fixed bottom-20 md:bottom-6 right-4 sm:right-6 z-40 flex flex-col gap-2 max-w-sm">
+          {lastRewardNotice && (
+            <div
+              role="status"
+              className="rounded-2xl border border-emerald-200 dark:border-emerald-800 bg-white dark:bg-slate-900 shadow-xl px-4 py-3 flex items-center gap-3"
+            >
+              <div className="w-9 h-9 rounded-xl bg-amber-50 dark:bg-amber-950/50 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
+                <Coins className="w-5 h-5" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <p className="text-xs font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">
+                  미션 달성 · +{lastRewardNotice.amount}코인 적립
+                </p>
+                <p className="text-xs text-slate-600 dark:text-slate-300 truncate mt-0.5">
+                  {lastRewardNotice.message}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={dismissRewardNotice}
+                aria-label="알림 닫기"
+                className="p-1 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          )}
+
+          {lastProgressionNotice && (
+            <div
+              role="status"
+              className="rounded-2xl border border-indigo-200 dark:border-indigo-800 bg-white dark:bg-slate-900 shadow-xl px-4 py-3 flex items-center gap-3"
+            >
+              <div className="w-9 h-9 rounded-xl bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0 font-bold text-xs font-mono-nums">
+                Lv.{lastProgressionNotice.newLevel}
+              </div>
+              <div className="min-w-0 flex-1">
+                <p className="text-xs font-bold text-indigo-700 dark:text-indigo-300 tabular-nums">
+                  {lastProgressionNotice.leveledUp
+                    ? `레벨 업! Lv.${lastProgressionNotice.newLevel} 달성`
+                    : lastProgressionNotice.tieredUp
+                      ? `등급 상승! ${lastProgressionNotice.newTierLabel} 승급`
+                      : `+${lastProgressionNotice.xpDelta} XP · +${lastProgressionNotice.spDelta} SP`}
+                </p>
+                <p className="text-xs text-slate-600 dark:text-slate-300 truncate mt-0.5">
+                  {lastProgressionNotice.reason}
+                  {(lastProgressionNotice.leveledUp || lastProgressionNotice.tieredUp) &&
+                    ` (+${lastProgressionNotice.xpDelta} XP / +${lastProgressionNotice.spDelta} SP)`}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={dismissProgressionNotice}
+                aria-label="성장 알림 닫기"
+                className="p-1 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          )}
         </div>
       )}
 

@@ -23,6 +23,8 @@ interface TopNavProps {
   userPreviewMode?: boolean;
   onToggleUserPreview?: () => void;
   coins?: number;
+  level?: number;
+  tierLabel?: string;
   accountStatus?: AccountStatus;
   onOpenTutorial: () => void;
 }
@@ -33,6 +35,8 @@ const BASE_NAV_ITEMS: Array<{ id: AppView; label: string }> = [
   { id: 'library', label: '내 보관함' },
   { id: 'wrong-notes', label: '오답 노트' },
   { id: 'community', label: '커뮤니티' },
+  { id: 'arena', label: '대결·랭킹' },
+  { id: 'events', label: '이벤트' },
 ];
 
 export const TopNav: React.FC<TopNavProps> = ({
@@ -45,6 +49,8 @@ export const TopNav: React.FC<TopNavProps> = ({
   userPreviewMode = false,
   onToggleUserPreview,
   coins = 0,
+  level = 1,
+  tierLabel = '브론즈 3',
   accountStatus = 'active',
   onOpenTutorial,
 }) => {
@@ -80,7 +86,7 @@ export const TopNav: React.FC<TopNavProps> = ({
         </button>
 
         {/* Zone 2: concise single-line nav links (desktop) */}
-        <nav className="hidden md:flex items-center gap-7 text-sm font-medium" aria-label="주 메뉴">
+        <nav className="hidden md:flex items-center gap-4 lg:gap-6 text-xs lg:text-sm font-medium" aria-label="주 메뉴">
           {navItems.map((item) => {
             const isActive = activeView === item.id;
             return (
@@ -137,9 +143,10 @@ export const TopNav: React.FC<TopNavProps> = ({
                   </p>
                 )}
                 <p className="text-[11px] text-slate-600 dark:text-slate-300 tabular-nums pt-0.5">
+                  Lv.{level} · {tierLabel} ·{' '}
                   {isAdmin
-                    ? '관리자 계정 · AI 출제 코인 무제한'
-                    : `보유 코인 ${coins} · AI 출제 1회 10코인`}
+                    ? '코인 무제한'
+                    : `코인 ${coins}`}
                 </p>
               </div>
 

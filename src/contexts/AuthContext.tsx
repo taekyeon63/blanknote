@@ -25,6 +25,7 @@ import {
 } from '../firebase';
 import type { UserAccount, UserProfile } from '../types';
 import { getLocalDateKey } from '../utils/koreanNormalize';
+import { buildFriendCode } from '../utils/progression';
 
 interface AuthContextValue {
   user: User | null;
@@ -181,6 +182,32 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             coins: 0,
             accountStatus: 'active',
             tutorialCompleted: false,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        }
+
+        const learnerRef = doc(db, 'learnerProfiles', user.uid);
+        const learnerSnap = await getDoc(learnerRef);
+        if (!learnerSnap.exists()) {
+          const publicName =
+            (safeName.includes('@') ? safeName.split('@')[0].trim() : safeName).slice(0, 100) ||
+            '학습자';
+          await setDoc(learnerRef, {
+            id: user.uid,
+            ownerId: user.uid,
+            displayName: publicName,
+            friendCode: buildFriendCode(user.uid),
+            xp: 0,
+            level: 1,
+            sp: 0,
+            tier: 'bronze_3',
+            battleWins: 0,
+            battleLosses: 0,
+            battlePlayed: 0,
+            totalStudiedBlanks: 0,
+            testsCreated: 0,
+            visibility: 'public',
             createdAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
           });

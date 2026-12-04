@@ -5,12 +5,18 @@ import {
   Eye,
   EyeOff,
   Loader2,
+  Megaphone,
   MessageSquare,
+  Minus,
+  Pin,
+  Plus,
   Save,
   Search,
   Send,
   ShieldCheck,
+  Sparkles,
   Trash2,
+  Trophy,
   UserCog,
   UserPlus,
   Wrench,
@@ -18,13 +24,18 @@ import {
 import type {
   AccountStatus,
   AdminRole,
+  AppEvent,
   CommunityPost,
+  EventCategory,
+  LearnerProfile,
   QnaAnswer,
   QnaQuestion,
   SystemMaintenanceConfig,
   UserAccount,
 } from '../types';
 import { formatUiError } from '../utils/apiClient';
+import { getLocalDateKey } from '../utils/koreanNormalize';
+import { calculateTierProgress, getTierDefinition } from '../utils/progression';
 
 interface AdminViewProps {
   currentUserId: string;
@@ -35,6 +46,8 @@ interface AdminViewProps {
   allQnaQuestions: QnaQuestion[];
   allQnaAnswers: QnaAnswer[];
   allUserAccounts: UserAccount[];
+  allLearnerProfiles: LearnerProfile[];
+  allEvents: AppEvent[];
   adminRoles: AdminRole[];
   onSaveMaintenance: (
     next: Omit<SystemMaintenanceConfig, 'id' | 'updatedBy' | 'updatedAt'>
@@ -61,9 +74,58 @@ interface AdminViewProps {
   onDeleteQnaAnswer: (answerId: string) => Promise<void>;
   onUpdateUserAccount: (
     targetUid: string,
-    updates: { coins?: number; accountStatus?: AccountStatus; reason?: string }
-  ) => Promise<void>;
+    updates: {
+      coins?: number;
+      coinsDelta?: number;
+      accountStatus?: AccountStatus;
+      reason?: string;
+    }
+  ) => Promise<{ prevCoins: number; nextCoins: number } | void>;
   onLookupUserAccount: (targetUid: string) => Promise<UserAccount | null>;
+  onCreateEvent: (params: {
+    title: string;
+    category: EventCategory;
+    summary: string;
+    content: string;
+    rewardText: string;
+    startDate: string;
+    endDate: string;
+    pinned: boolean;
+    visibility: 'public' | 'hidden';
+  }) => Promise<string>;
+  onUpdateEvent: (
+    eventId: string,
+    updates: Partial<{
+      title: string;
+      category: EventCategory;
+      summary: string;
+      content: string;
+      rewardText: string;
+      startDate: string;
+      endDate: string;
+      pinned: boolean;
+      visibility: 'public' | 'hidden';
+    }>
+  ) => Promise<void>;
+  onDeleteEvent: (eventId: string) => Promise<void>;
+  onUpdateLearnerProfile?: (
+    targetUid: string,
+    updates: {
+      xp?: number;
+      sp?: number;
+      xpDelta?: number;
+      spDelta?: number;
+      visibility?: 'public' | 'hidden';
+    }
+  ) => Promise<{
+    prevXp: number;
+    nextXp: number;
+    prevSp: number;
+    nextSp: number;
+    level: number;
+    tier: string;
+  } | void>;
+  onSyncLeaderboardMembers?: () => Promise<{ created: number; totalAccounts: number }>;
   onGrantAdmin: (uid: string, email: string) => Promise<void>;
   onRevokeAdmin: (uid: string) => Promise<void>;
   onEnterUserPreview?: () => void;
@@ -78,6 +140,8 @@ export const AdminView: React.FC<AdminViewProps> = ({
   allQnaQuestions,
   allQnaAnswers,
   allUserAccounts,
+  allLearnerProfiles,
+  allEvents,
   adminRoles,
   onSaveMaintenance,
   onUpdatePost,
@@ -90,6 +154,11 @@ export const AdminView: React.FC<AdminViewProps> = ({
   onDeleteQnaAnswer,
   onUpdateUserAccount,
   onLookupUserAccount,
+  onCreateEvent,
+  onUpdateEvent,
+  onDeleteEvent,
+  onUpdateLearnerProfile,
+  onSyncLeaderboardMembers,
   onGrantAdmin,
   onRevokeAdmin,
   onEnterUserPreview,
@@ -151,9 +220,36 @@ export const AdminView: React.FC<AdminViewProps> = ({
   const [lookupUid, setLookupUid] = useState('');
   const [lookedUpAccounts, setLookedUpAccounts] = useState<UserAccount[]>([]);
   const [coinDrafts, setCoinDrafts] = useState<Record<string, string>>({});
+  const [coinDeltaDrafts, setCoinDeltaDrafts] = useState<Record<string, string>>({});
+  const [xpDeltaDrafts, setXpDeltaDrafts] = useState<Record<string, string>>({});
+  const [spDeltaDrafts, setSpDeltaDrafts] = useState<Record<string, string>>({});
+  const [xpSetDrafts, setXpSetDrafts] = useState<Record<string, string>>({});
+  const [spSetDrafts, setSpSetDrafts] = useState<Record<string, string>>({});
   const [busyUserId, setBusyUserId] = useState<string | null>(null);
+  const [syncingLeaderboard, setSyncingLeaderboard] = useState(false);
   const [userNotice, setUserNotice] = useState<string | null>(null);
   const [userError, setUserError] = useState<string | null>(null);
+
+  // Admin Event Management states
+  const todayKey = getLocalDateKey();
+  const [evtTitle, setEvtTitle] = useState('');
+  const [evtCategory, setEvtCategory] = useState<EventCategory>('challenge');
+  const [evtSummary, setEvtSummary] = useState('');
+  const [evtContent, setEvtContent] = useState('');
+  const [evtReward, setEvtReward] = useState('');
+  const [evtStartDate, setEvtStartDate] = useState(todayKey);
+  const [evtEndDate, setEvtEndDate] = useState(todayKey);
+  const [evtPinned, setEvtPinned] = useState(true);
+  const [savingEvt, setSavingEvt] = useState(false);
+  const [evtNotice, setEvtNotice] = useState<string | null>(null);
+  const [evtError, setEvtError] = useState<string | null>(null);
+  const [confirmDeleteEvtId, setConfirmDeleteEvtId] = useState<string | null>(null);
+
+  const learnerProfileMap = useMemo(() => {
+    const map = new Map<string, LearnerProfile>();
+    allLearnerProfiles.forEach((p) => map.set(p.ownerId, p));
+    return map;
+  }, [allLearnerProfiles]);
 
   const combinedUsers = useMemo(() => {
     const map = new Map<string, UserAccount>();
@@ -164,14 +260,19 @@ export const AdminView: React.FC<AdminViewProps> = ({
     return Array.from(map.values());
   }, [allUserAccounts, lookedUpAccounts]);
 
+  const missingLeaderboardCount = useMemo(
+    () => combinedUsers.filter((acc) => !learnerProfileMap.has(acc.id)).length,
+    [combinedUsers, learnerProfileMap]
+  );
+
   const filteredUsers = useMemo(() => {
     const q = userSearch.trim().toLowerCase();
     return combinedUsers.filter((acc) => {
       if (statusFilter !== 'all' && acc.accountStatus !== statusFilter) return false;
       if (!q) return true;
       return (
-        acc.displayName.toLowerCase().includes(q) ||
-        acc.email.toLowerCase().includes(q) ||
+        (acc.displayName || '').toLowerCase().includes(q) ||
+        (acc.email || '').toLowerCase().includes(q) ||
         acc.id.toLowerCase().includes(q)
       );
     });
@@ -244,6 +345,43 @@ export const AdminView: React.FC<AdminViewProps> = ({
     }
   };
 
+  const handleCreateAdminEvent = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setEvtNotice(null);
+    setEvtError(null);
+    if (!evtTitle.trim() || !evtSummary.trim() || !evtContent.trim()) {
+      setEvtError('이벤트 제목, 한 줄 요약, 상세 내용을 모두 입력해 주세요.');
+      return;
+    }
+    if (evtEndDate < evtStartDate) {
+      setEvtError('종료일은 시작일과 같거나 이후여야 합니다.');
+      return;
+    }
+    setSavingEvt(true);
+    try {
+      await onCreateEvent({
+        title: evtTitle,
+        category: evtCategory,
+        summary: evtSummary,
+        content: evtContent,
+        rewardText: evtReward,
+        startDate: evtStartDate,
+        endDate: evtEndDate,
+        pinned: evtPinned,
+        visibility: 'public',
+      });
+      setEvtTitle('');
+      setEvtSummary('');
+      setEvtContent('');
+      setEvtReward('');
+      setEvtNotice('새 이벤트가 이벤트 페이지에 등록되었습니다.');
+    } catch (err: unknown) {
+      setEvtError(formatUiError(err, '이벤트 등록에 실패했습니다.'));
+    } finally {
+      setSavingEvt(false);
+    }
+  };
+
   const handleToggleVisibility = async (post: CommunityPost) => {
     setBusyPostId(post.id);
     setPostError(null);
@@ -302,32 +440,124 @@ export const AdminView: React.FC<AdminViewProps> = ({
     }
   };
 
+  const parsePositiveInt = (raw: string | undefined, max: number) => {
+    const n = Math.round(Number(raw || 0));
+    if (!Number.isFinite(n) || n <= 0) return 0;
+    return Math.min(max, n);
+  };
+
   const handleAdjustUser = async (
     acc: UserAccount,
     updates: { coins?: number; accountStatus?: AccountStatus; reason?: string }
   ) => {
+    const label = acc.displayName || acc.email || acc.id;
     setBusyUserId(acc.id);
     setUserError(null);
     setUserNotice(null);
     try {
-      await onUpdateUserAccount(acc.id, updates);
+      const res = await onUpdateUserAccount(acc.id, updates);
+      const fallbackCoins = Number(acc.coins || 0);
+      const nextCoins =
+        res && typeof res.nextCoins === 'number'
+          ? res.nextCoins
+          : typeof updates.coins === 'number'
+            ? updates.coins
+            : fallbackCoins;
+      const prevCoins = res && typeof res.prevCoins === 'number' ? res.prevCoins : fallbackCoins;
       setLookedUpAccounts((prev) =>
         prev.map((item) =>
           item.id === acc.id
             ? {
                 ...item,
-                coins: typeof updates.coins === 'number' ? updates.coins : item.coins,
+                coins: nextCoins,
                 accountStatus: updates.accountStatus ?? item.accountStatus,
               }
             : item
         )
       );
       if (typeof updates.coins === 'number') {
-        setCoinDrafts((prev) => ({ ...prev, [acc.id]: String(updates.coins) }));
+        setCoinDrafts((prev) => ({ ...prev, [acc.id]: String(nextCoins) }));
+        setUserNotice(
+          `${label}님 코인이 설정되었습니다 (${prevCoins.toLocaleString()} → ${nextCoins.toLocaleString()}).`
+        );
+      } else {
+        setUserNotice(`${label} 계정이 업데이트되었습니다.`);
       }
-      setUserNotice(`${acc.displayName || acc.email || acc.id} 계정이 업데이트되었습니다.`);
     } catch (err: unknown) {
       setUserError(formatUiError(err, '사용자 계정 정보를 수정하지 못했습니다.'));
+    } finally {
+      setBusyUserId(null);
+    }
+  };
+
+  const handleAdjustCoinsDelta = async (acc: UserAccount, sign: 1 | -1) => {
+    const amount = parsePositiveInt(coinDeltaDrafts[acc.id], 1_000_000);
+    if (amount <= 0) return;
+    const delta = sign * amount;
+    const label = acc.displayName || acc.email || acc.id;
+    setBusyUserId(acc.id);
+    setUserError(null);
+    setUserNotice(null);
+    try {
+      const res = await onUpdateUserAccount(acc.id, {
+        coinsDelta: delta,
+        reason: `관리자 코인 ${delta > 0 ? `+${amount}` : `-${amount}`} 조정`,
+      });
+      const fallbackCoins = Number(acc.coins || 0);
+      const prevCoins = res ? res.prevCoins : fallbackCoins;
+      const nextCoins = res ? res.nextCoins : Math.max(0, Math.min(1_000_000, fallbackCoins + delta));
+      setLookedUpAccounts((prev) =>
+        prev.map((item) => (item.id === acc.id ? { ...item, coins: nextCoins } : item))
+      );
+      setCoinDrafts((prev) => ({ ...prev, [acc.id]: String(nextCoins) }));
+      setUserNotice(
+        `${label}님 코인 ${delta > 0 ? `+${amount.toLocaleString()}` : `-${amount.toLocaleString()}`} 적용 (${prevCoins.toLocaleString()} → ${nextCoins.toLocaleString()})`
+      );
+    } catch (err: unknown) {
+      setUserError(formatUiError(err, '코인 조정에 실패했습니다.'));
+    } finally {
+      setBusyUserId(null);
+    }
+  };
+
+  const handleAdjustProgression = async (
+    acc: UserAccount,
+    field: 'xp' | 'sp',
+    payload: { delta?: number; exact?: number }
+  ) => {
+    if (!onUpdateLearnerProfile) return;
+    const label = acc.displayName || acc.email || acc.id;
+    setBusyUserId(acc.id);
+    setUserError(null);
+    setUserNotice(null);
+    try {
+      const res = await onUpdateLearnerProfile(
+        acc.id,
+        field === 'xp'
+          ? payload.exact !== undefined
+            ? { xp: payload.exact }
+            : { xpDelta: payload.delta }
+          : payload.exact !== undefined
+            ? { sp: payload.exact }
+            : { spDelta: payload.delta }
+      );
+      if (res) {
+        if (field === 'xp') {
+          setXpSetDrafts((prev) => ({ ...prev, [acc.id]: String(res.nextXp) }));
+          setUserNotice(
+            `${label}님 XP 조정: ${res.prevXp.toLocaleString()} → ${res.nextXp.toLocaleString()} XP (Lv.${res.level})`
+          );
+        } else {
+          setSpSetDrafts((prev) => ({ ...prev, [acc.id]: String(res.nextSp) }));
+          setUserNotice(
+            `${label}님 SP 조정: ${res.prevSp.toLocaleString()} → ${res.nextSp.toLocaleString()} SP (${getTierDefinition(res.tier).label})`
+          );
+        }
+      } else {
+        setUserNotice(`${label}님의 ${field.toUpperCase()}가 업데이트되었습니다.`);
+      }
+    } catch (err: unknown) {
+      setUserError(formatUiError(err, `${field.toUpperCase()} 조정에 실패했습니다.`));
     } finally {
       setBusyUserId(null);
     }
@@ -922,15 +1152,42 @@ export const AdminView: React.FC<AdminViewProps> = ({
             <UserCog className="w-5 h-5 text-blue-600 dark:text-blue-400 shrink-0 mt-0.5" />
             <div>
               <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100 tabular-nums">
-                계정 코인 · 상태 관리 ({filteredUsers.length}명)
+                계정 코인 · XP · SP · 상태 관리 ({filteredUsers.length}명)
               </h2>
-              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                회원별 보유 코인을 지급·조정하거나 계정 상태(정상 · 기능 제한 · 정지)를 변경할 수 있습니다. 관리자는 코인 제한 없이 AI 출제가 가능합니다.
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
+                회원별 코인, XP(레벨), SP(등급)를 원하는 수량만큼 추가·차감하거나 직접 설정할 수 있습니다. (리더보드 등록 {combinedUsers.length - missingLeaderboardCount}/{combinedUsers.length}명)
               </p>
             </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {onSyncLeaderboardMembers && missingLeaderboardCount > 0 && (
+              <button
+                type="button"
+                disabled={syncingLeaderboard}
+                onClick={async () => {
+                  setSyncingLeaderboard(true);
+                  setUserError(null);
+                  setUserNotice(null);
+                  try {
+                    const res = await onSyncLeaderboardMembers();
+                    setUserNotice(
+                      res.created > 0
+                        ? `기존 가입 회원 ${res.created}명을 전체 리더보드에 등록했습니다.`
+                        : '모든 가입 회원이 이미 리더보드에 등록되어 있습니다.'
+                    );
+                  } catch (err) {
+                    setUserError(formatUiError(err, '리더보드 회원 동기화에 실패했습니다.'));
+                  } finally {
+                    setSyncingLeaderboard(false);
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white px-3 py-1.5 text-xs font-semibold whitespace-nowrap cursor-pointer"
+              >
+                {syncingLeaderboard && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                미등록 {missingLeaderboardCount}명 리더보드 동기화
+              </button>
+            )}
             <div className="relative">
               <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
               <input
@@ -1012,92 +1269,68 @@ export const AdminView: React.FC<AdminViewProps> = ({
             {filteredUsers.map((acc) => {
               const isBusy = busyUserId === acc.id;
               const isSelf = acc.id === currentUserId;
-              const draftVal = coinDrafts[acc.id] ?? String(acc.coins);
-              const parsedDraft = Math.max(0, Math.min(1_000_000, Math.round(Number(draftVal) || 0)));
+              const lp = learnerProfileMap.get(acc.id);
+              const currentCoins = Number(acc.coins || 0);
+              const currentXp = Number(lp?.xp || 0);
+              const currentLevel = Number(lp?.level || 1);
+              const currentSp = Number(lp?.sp || 0);
+              const currentTierLabel = calculateTierProgress(currentSp).definition.label;
+
+              const coinSetDraft = coinDrafts[acc.id] ?? String(currentCoins);
+              const parsedCoinSet = Math.max(
+                0,
+                Math.min(1_000_000, Math.round(Number(coinSetDraft) || 0))
+              );
+              const parsedCoinDelta = parsePositiveInt(coinDeltaDrafts[acc.id], 1_000_000);
+
+              const xpSetDraft = xpSetDrafts[acc.id] ?? String(currentXp);
+              const parsedXpSet = Math.max(
+                0,
+                Math.min(10_000_000, Math.round(Number(xpSetDraft) || 0))
+              );
+              const parsedXpDelta = parsePositiveInt(xpDeltaDrafts[acc.id], 10_000_000);
+
+              const spSetDraft = spSetDrafts[acc.id] ?? String(currentSp);
+              const parsedSpSet = Math.max(
+                0,
+                Math.min(10_000_000, Math.round(Number(spSetDraft) || 0))
+              );
+              const parsedSpDelta = parsePositiveInt(spDeltaDrafts[acc.id], 10_000_000);
 
               return (
-                <div
-                  key={acc.id}
-                  className="py-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-3"
-                >
-                  <div className="min-w-0 space-y-1">
-                    <div className="flex flex-wrap items-center gap-2 text-xs">
-                      <span className="font-semibold text-slate-900 dark:text-slate-100">
-                        {acc.displayName || '이름 없음'}
-                      </span>
-                      <span className="text-slate-400">·</span>
-                      <span className="text-slate-600 dark:text-slate-300">{acc.email || '이메일 없음'}</span>
-                      <span className="text-slate-400">·</span>
-                      <span
-                        className={`font-semibold ${
-                          acc.accountStatus === 'suspended'
-                            ? 'text-red-600 dark:text-red-400'
-                            : acc.accountStatus === 'restricted'
-                            ? 'text-amber-600 dark:text-amber-400'
-                            : 'text-emerald-600 dark:text-emerald-400'
-                        }`}
-                      >
-                        {acc.accountStatus === 'suspended'
-                          ? '계정 정지'
-                          : acc.accountStatus === 'restricted'
-                          ? '기능 제한'
-                          : '정상'}
-                      </span>
-                    </div>
-                    <p className="text-[11px] text-slate-400 font-mono-nums truncate">
-                      UID: {acc.id}
-                    </p>
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-2 shrink-0">
-                    <span className="inline-flex items-center gap-1 rounded-lg bg-slate-100 dark:bg-slate-800 px-2.5 py-1.5 text-xs font-semibold text-slate-800 dark:text-slate-100 tabular-nums">
-                      <Coins className="w-3.5 h-3.5 text-amber-500" />
-                      {acc.coins}
-                    </span>
-
-                    <div className="inline-flex items-center gap-1">
-                      {([-10, -5, 5, 10] as const).map((delta) => (
-                        <button
-                          key={delta}
-                          type="button"
-                          disabled={isBusy}
-                          onClick={() =>
-                            void handleAdjustUser(acc, {
-                              coins: Math.max(0, Math.min(1_000_000, acc.coins + delta)),
-                              reason: `관리자 코인 ${delta > 0 ? `+${delta}` : delta} 조정`,
-                            })
-                          }
-                          className="rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 px-2 py-1 text-[11px] font-semibold tabular-nums disabled:opacity-50"
+                <div key={acc.id} className="py-4 space-y-3">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex flex-wrap items-center gap-2 text-xs">
+                        <span className="font-semibold text-slate-900 dark:text-slate-100">
+                          {acc.displayName || '이름 없음'}
+                        </span>
+                        <span className="text-slate-400">·</span>
+                        <span className="text-slate-600 dark:text-slate-300">
+                          {acc.email || '이메일 없음'}
+                        </span>
+                        <span className="text-slate-400">·</span>
+                        <span
+                          className={`font-semibold ${
+                            acc.accountStatus === 'suspended'
+                              ? 'text-red-600 dark:text-red-400'
+                              : acc.accountStatus === 'restricted'
+                                ? 'text-amber-600 dark:text-amber-400'
+                                : 'text-emerald-600 dark:text-emerald-400'
+                          }`}
                         >
-                          {delta > 0 ? `+${delta}` : delta}
-                        </button>
-                      ))}
-                    </div>
-
-                    <div className="inline-flex items-center gap-1">
-                      <input
-                        type="number"
-                        min={0}
-                        max={1000000}
-                        value={draftVal}
-                        onChange={(e) =>
-                          setCoinDrafts((prev) => ({ ...prev, [acc.id]: e.target.value }))
-                        }
-                        className="w-20 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-2 py-1 text-xs font-mono-nums"
-                      />
-                      <button
-                        type="button"
-                        disabled={isBusy || parsedDraft === acc.coins}
-                        onClick={() =>
-                          void handleAdjustUser(acc, {
-                            coins: parsedDraft,
-                            reason: `관리자 코인 설정 (${acc.coins} → ${parsedDraft})`,
-                          })
-                        }
-                        className="rounded-lg bg-blue-600 hover:bg-blue-700 disabled:opacity-40 text-white px-2.5 py-1 text-xs font-semibold whitespace-nowrap"
-                      >
-                        설정
-                      </button>
+                          {acc.accountStatus === 'suspended'
+                            ? '계정 정지'
+                            : acc.accountStatus === 'restricted'
+                              ? '기능 제한'
+                              : '정상'}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-slate-400 font-mono-nums truncate">
+                        UID: {acc.id} · Lv.{currentLevel} ({currentXp.toLocaleString()} XP) ·{' '}
+                        {currentTierLabel} ({currentSp.toLocaleString()} SP)
+                        {!lp ? ' · 프로필 미생성(조정 시 자동 생성)' : ''}
+                      </p>
                     </div>
 
                     <select
@@ -1109,12 +1342,233 @@ export const AdminView: React.FC<AdminViewProps> = ({
                         })
                       }
                       aria-label="계정 상태 변경"
-                      className="rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1 text-xs font-medium text-slate-800 dark:text-slate-100 disabled:opacity-50"
+                      className="self-start sm:self-auto rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5 text-xs font-medium text-slate-800 dark:text-slate-100 disabled:opacity-50"
                     >
                       <option value="active">정상 (active)</option>
                       <option value="restricted">기능 제한 (restricted)</option>
                       <option value="suspended">계정 정지 (suspended)</option>
                     </select>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+                    {/* Coins control */}
+                    <div className="rounded-xl border border-amber-200/80 dark:border-amber-900/60 bg-amber-50/40 dark:bg-amber-950/20 p-3 space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200">
+                          <Coins className="w-3.5 h-3.5 text-amber-500" />
+                          코인
+                        </span>
+                        <span className="text-xs font-bold text-amber-700 dark:text-amber-300 tabular-nums">
+                          {currentCoins.toLocaleString()}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          type="number"
+                          min={1}
+                          max={1000000}
+                          placeholder="수량"
+                          value={coinDeltaDrafts[acc.id] ?? ''}
+                          onChange={(e) =>
+                            setCoinDeltaDrafts((prev) => ({ ...prev, [acc.id]: e.target.value }))
+                          }
+                          aria-label={`${acc.displayName || acc.id} 코인 증감 수량`}
+                          className="min-w-0 flex-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 px-2 py-1 text-xs font-mono-nums"
+                        />
+                        <button
+                          type="button"
+                          disabled={isBusy || parsedCoinDelta <= 0}
+                          onClick={() => void handleAdjustCoinsDelta(acc, 1)}
+                          className="inline-flex items-center gap-0.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white px-2 py-1 text-[11px] font-semibold whitespace-nowrap"
+                        >
+                          <Plus className="w-3 h-3" />
+                          추가
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isBusy || parsedCoinDelta <= 0 || currentCoins <= 0}
+                          onClick={() => void handleAdjustCoinsDelta(acc, -1)}
+                          className="inline-flex items-center gap-0.5 rounded-lg bg-rose-600 hover:bg-rose-700 disabled:opacity-40 text-white px-2 py-1 text-[11px] font-semibold whitespace-nowrap"
+                        >
+                          <Minus className="w-3 h-3" />
+                          차감
+                        </button>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          type="number"
+                          min={0}
+                          max={1000000}
+                          value={coinSetDraft}
+                          onChange={(e) =>
+                            setCoinDrafts((prev) => ({ ...prev, [acc.id]: e.target.value }))
+                          }
+                          aria-label={`${acc.displayName || acc.id} 코인 직접 설정`}
+                          className="min-w-0 flex-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 px-2 py-1 text-xs font-mono-nums"
+                        />
+                        <button
+                          type="button"
+                          disabled={isBusy || parsedCoinSet === currentCoins}
+                          onClick={() =>
+                            void handleAdjustUser(acc, {
+                              coins: parsedCoinSet,
+                              reason: `관리자 코인 설정 (${currentCoins} → ${parsedCoinSet})`,
+                            })
+                          }
+                          className="rounded-lg bg-slate-800 hover:bg-slate-900 dark:bg-slate-200 dark:hover:bg-white dark:text-slate-900 disabled:opacity-40 text-white px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap"
+                        >
+                          값 설정
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* XP control */}
+                    {onUpdateLearnerProfile && (
+                      <div className="rounded-xl border border-indigo-200/80 dark:border-indigo-900/60 bg-indigo-50/40 dark:bg-indigo-950/20 p-3 space-y-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200">
+                            <Sparkles className="w-3.5 h-3.5 text-indigo-500" />
+                            XP (Lv.{currentLevel})
+                          </span>
+                          <span className="text-xs font-bold text-indigo-700 dark:text-indigo-300 tabular-nums">
+                            {currentXp.toLocaleString()}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <input
+                            type="number"
+                            min={1}
+                            max={10000000}
+                            placeholder="수량"
+                            value={xpDeltaDrafts[acc.id] ?? ''}
+                            onChange={(e) =>
+                              setXpDeltaDrafts((prev) => ({ ...prev, [acc.id]: e.target.value }))
+                            }
+                            aria-label={`${acc.displayName || acc.id} XP 증감 수량`}
+                            className="min-w-0 flex-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 px-2 py-1 text-xs font-mono-nums"
+                          />
+                          <button
+                            type="button"
+                            disabled={isBusy || parsedXpDelta <= 0}
+                            onClick={() =>
+                              void handleAdjustProgression(acc, 'xp', { delta: parsedXpDelta })
+                            }
+                            className="inline-flex items-center gap-0.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 text-white px-2 py-1 text-[11px] font-semibold whitespace-nowrap"
+                          >
+                            <Plus className="w-3 h-3" />
+                            추가
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isBusy || parsedXpDelta <= 0 || currentXp <= 0}
+                            onClick={() =>
+                              void handleAdjustProgression(acc, 'xp', { delta: -parsedXpDelta })
+                            }
+                            className="inline-flex items-center gap-0.5 rounded-lg bg-rose-600 hover:bg-rose-700 disabled:opacity-40 text-white px-2 py-1 text-[11px] font-semibold whitespace-nowrap"
+                          >
+                            <Minus className="w-3 h-3" />
+                            차감
+                          </button>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <input
+                            type="number"
+                            min={0}
+                            max={10000000}
+                            value={xpSetDraft}
+                            onChange={(e) =>
+                              setXpSetDrafts((prev) => ({ ...prev, [acc.id]: e.target.value }))
+                            }
+                            aria-label={`${acc.displayName || acc.id} XP 직접 설정`}
+                            className="min-w-0 flex-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 px-2 py-1 text-xs font-mono-nums"
+                          />
+                          <button
+                            type="button"
+                            disabled={isBusy || parsedXpSet === currentXp}
+                            onClick={() =>
+                              void handleAdjustProgression(acc, 'xp', { exact: parsedXpSet })
+                            }
+                            className="rounded-lg bg-slate-800 hover:bg-slate-900 dark:bg-slate-200 dark:hover:bg-white dark:text-slate-900 disabled:opacity-40 text-white px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap"
+                          >
+                            값 설정
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* SP control */}
+                    {onUpdateLearnerProfile && (
+                      <div className="rounded-xl border border-teal-200/80 dark:border-teal-900/60 bg-teal-50/40 dark:bg-teal-950/20 p-3 space-y-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200">
+                            <Trophy className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400" />
+                            SP ({currentTierLabel})
+                          </span>
+                          <span className="text-xs font-bold text-teal-700 dark:text-teal-300 tabular-nums">
+                            {currentSp.toLocaleString()}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <input
+                            type="number"
+                            min={1}
+                            max={10000000}
+                            placeholder="수량"
+                            value={spDeltaDrafts[acc.id] ?? ''}
+                            onChange={(e) =>
+                              setSpDeltaDrafts((prev) => ({ ...prev, [acc.id]: e.target.value }))
+                            }
+                            aria-label={`${acc.displayName || acc.id} SP 증감 수량`}
+                            className="min-w-0 flex-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 px-2 py-1 text-xs font-mono-nums"
+                          />
+                          <button
+                            type="button"
+                            disabled={isBusy || parsedSpDelta <= 0}
+                            onClick={() =>
+                              void handleAdjustProgression(acc, 'sp', { delta: parsedSpDelta })
+                            }
+                            className="inline-flex items-center gap-0.5 rounded-lg bg-teal-600 hover:bg-teal-700 disabled:opacity-40 text-white px-2 py-1 text-[11px] font-semibold whitespace-nowrap"
+                          >
+                            <Plus className="w-3 h-3" />
+                            추가
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isBusy || parsedSpDelta <= 0 || currentSp <= 0}
+                            onClick={() =>
+                              void handleAdjustProgression(acc, 'sp', { delta: -parsedSpDelta })
+                            }
+                            className="inline-flex items-center gap-0.5 rounded-lg bg-rose-600 hover:bg-rose-700 disabled:opacity-40 text-white px-2 py-1 text-[11px] font-semibold whitespace-nowrap"
+                          >
+                            <Minus className="w-3 h-3" />
+                            차감
+                          </button>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <input
+                            type="number"
+                            min={0}
+                            max={10000000}
+                            value={spSetDraft}
+                            onChange={(e) =>
+                              setSpSetDrafts((prev) => ({ ...prev, [acc.id]: e.target.value }))
+                            }
+                            aria-label={`${acc.displayName || acc.id} SP 직접 설정`}
+                            className="min-w-0 flex-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 px-2 py-1 text-xs font-mono-nums"
+                          />
+                          <button
+                            type="button"
+                            disabled={isBusy || parsedSpSet === currentSp}
+                            onClick={() =>
+                              void handleAdjustProgression(acc, 'sp', { exact: parsedSpSet })
+                            }
+                            className="rounded-lg bg-slate-800 hover:bg-slate-900 dark:bg-slate-200 dark:hover:bg-white dark:text-slate-900 disabled:opacity-40 text-white px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap"
+                          >
+                            값 설정
+                          </button>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 </div>
               );
@@ -1123,7 +1577,188 @@ export const AdminView: React.FC<AdminViewProps> = ({
         )}
       </section>
 
-      {/* Section 5: Admin Access List */}
+      {/* Section 5: Event Notices & Challenges Management */}
+      <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <Megaphone className="w-5 h-5 text-indigo-600 dark:text-indigo-400" />
+            <div>
+              <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+                이벤트 · 공지 등록 및 관리 ({allEvents.length})
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                등록된 이벤트는 모든 이용자의 이벤트 페이지에 즉시 노출됩니다.
+              </p>
+            </div>
+          </div>
+        </div>
+
+        {evtNotice && (
+          <div className="rounded-xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 px-4 py-2.5 text-xs font-medium text-emerald-800 dark:text-emerald-200 flex items-center gap-2">
+            <CheckCircle2 className="w-4 h-4 shrink-0" />
+            {evtNotice}
+          </div>
+        )}
+        {evtError && (
+          <div className="rounded-xl border border-red-200 dark:border-red-900 bg-red-50 dark:bg-red-950/40 px-4 py-2.5 text-xs text-red-700 dark:text-red-300">
+            {evtError}
+          </div>
+        )}
+
+        <form onSubmit={(e) => void handleCreateAdminEvent(e)} className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/50 p-4 space-y-3">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <input
+              type="text"
+              maxLength={120}
+              value={evtTitle}
+              onChange={(e) => setEvtTitle(e.target.value)}
+              placeholder="이벤트 제목"
+              className="sm:col-span-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs"
+            />
+            <select
+              value={evtCategory}
+              onChange={(e) => setEvtCategory(e.target.value as EventCategory)}
+              className="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs"
+            >
+              <option value="challenge">챌린지</option>
+              <option value="reward">보상 이벤트</option>
+              <option value="battle">대결 이벤트</option>
+              <option value="notice">공지사항</option>
+            </select>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <input
+              type="text"
+              maxLength={240}
+              value={evtSummary}
+              onChange={(e) => setEvtSummary(e.target.value)}
+              placeholder="한 줄 요약"
+              className="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs"
+            />
+            <input
+              type="text"
+              maxLength={160}
+              value={evtReward}
+              onChange={(e) => setEvtReward(e.target.value)}
+              placeholder="보상 안내 (예: 참가자 +50 SP 지급)"
+              className="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs"
+            />
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-center">
+            <input
+              type="date"
+              value={evtStartDate}
+              onChange={(e) => setEvtStartDate(e.target.value)}
+              className="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs"
+            />
+            <input
+              type="date"
+              value={evtEndDate}
+              onChange={(e) => setEvtEndDate(e.target.value)}
+              className="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs"
+            />
+            <label className="inline-flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={evtPinned}
+                onChange={(e) => setEvtPinned(e.target.checked)}
+                className="rounded border-slate-300 text-indigo-600"
+              />
+              상단 고정 이벤트로 표시
+            </label>
+          </div>
+
+          <textarea
+            rows={3}
+            maxLength={4000}
+            value={evtContent}
+            onChange={(e) => setEvtContent(e.target.value)}
+            placeholder="이벤트 상세 내용을 작성하세요."
+            className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs"
+          />
+
+          <div className="flex justify-end">
+            <button
+              type="submit"
+              disabled={savingEvt}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white px-4 py-2 text-xs font-semibold cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              {savingEvt ? '등록 중...' : '이벤트 등록하기'}
+            </button>
+          </div>
+        </form>
+
+        {allEvents.length > 0 && (
+          <div className="divide-y divide-slate-100 dark:divide-slate-800">
+            {allEvents.map((ev) => (
+              <div key={ev.id} className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2 font-semibold text-slate-900 dark:text-slate-100">
+                    {ev.pinned && <Pin className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400 shrink-0" />}
+                    <span className="truncate">{ev.title}</span>
+                    {ev.visibility === 'hidden' && (
+                      <span className="text-amber-600 dark:text-amber-400">(비공개)</span>
+                    )}
+                  </div>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 font-mono-nums mt-0.5">
+                    {ev.startDate} ~ {ev.endDate} · {ev.summary}
+                  </p>
+                </div>
+
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => void onUpdateEvent(ev.id, { pinned: !ev.pinned })}
+                    className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium cursor-pointer ${
+                      ev.pinned
+                        ? 'border-indigo-200 dark:border-indigo-800 text-indigo-700 dark:text-indigo-300'
+                        : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    {ev.pinned ? '고정 해제' : '상단 고정'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void onUpdateEvent(ev.id, {
+                        visibility: ev.visibility === 'public' ? 'hidden' : 'public',
+                      })
+                    }
+                    className="rounded-lg border border-slate-200 dark:border-slate-700 px-2.5 py-1 text-[11px] font-medium text-slate-700 dark:text-slate-200 cursor-pointer"
+                  >
+                    {ev.visibility === 'public' ? '숨기기' : '공개'}
+                  </button>
+                  {confirmDeleteEvtId === ev.id ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void onDeleteEvent(ev.id);
+                        setConfirmDeleteEvtId(null);
+                      }}
+                      className="rounded-lg bg-red-600 text-white px-2.5 py-1 text-[11px] font-semibold cursor-pointer"
+                    >
+                      삭제 확인
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDeleteEvtId(ev.id)}
+                      className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+
+      {/* Section 6: Admin Access List */}
       {isPrimaryAdmin && (
         <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-4">
           <div className="flex items-center gap-2.5">

@@ -250,6 +250,114 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "ownerId", "actorId", "type", "missionKey", "refId", "dateKey", "amount", "description", "createdAt"]
+    },
+    "LearnerProfile": {
+      "title": "LearnerProfile",
+      "description": "Non-PII competitive learner stats (XP, level, SP tier, battle record, friend code) used for leaderboard and friend battles.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "friendCode": { "type": "string", "minLength": 6, "maxLength": 16, "pattern": "^[A-Z0-9]+$" },
+        "xp": { "type": "integer" },
+        "level": { "type": "integer" },
+        "sp": { "type": "integer" },
+        "tier": { "type": "string", "enum": ["bronze_3", "bronze_2", "bronze_1", "silver_3", "silver_2", "silver_1", "gold_3", "gold_2", "gold_1", "platinum_3", "platinum_2", "platinum_1", "diamond_3", "diamond_2", "diamond_1", "master", "grandmaster", "challenger", "bronze", "silver", "gold", "platinum", "diamond"] },
+        "battleWins": { "type": "integer" },
+        "battleLosses": { "type": "integer" },
+        "battlePlayed": { "type": "integer" },
+        "totalStudiedBlanks": { "type": "integer" },
+        "testsCreated": { "type": "integer" },
+        "visibility": { "type": "string", "enum": ["public", "hidden"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "displayName", "friendCode", "xp", "level", "sp", "tier", "battleWins", "battleLosses", "battlePlayed", "totalStudiedBlanks", "testsCreated", "visibility", "createdAt", "updatedAt"]
+    },
+    "FriendConnection": {
+      "title": "FriendConnection",
+      "description": "Saved friend connection inside a user's personal friend list subcollection.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "friendUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "friendCode": { "type": "string", "minLength": 6, "maxLength": 16, "pattern": "^[A-Z0-9]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "friendUid", "friendCode", "displayName", "createdAt"]
+    },
+    "AppEvent": {
+      "title": "AppEvent",
+      "description": "Administrator-published study event, challenge, or notice visible on the Events page.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "category": { "type": "string", "enum": ["notice", "challenge", "reward", "battle"] },
+        "summary": { "type": "string", "minLength": 1, "maxLength": 240 },
+        "content": { "type": "string", "minLength": 1, "maxLength": 4000 },
+        "rewardText": { "type": "string", "maxLength": 160 },
+        "startDate": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "endDate": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "pinned": { "type": "boolean" },
+        "visibility": { "type": "string", "enum": ["public", "hidden"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "authorId", "authorName", "title", "category", "summary", "content", "rewardText", "startDate", "endDate", "pinned", "visibility", "createdAt", "updatedAt"]
+    },
+    "FriendBattle": {
+      "title": "FriendBattle",
+      "description": "Real-time 1:1 quiz battle room between two learners sharing an embedded blank/exam item snapshot.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "inviteCode": { "type": "string", "minLength": 6, "maxLength": 12, "pattern": "^[A-Z0-9]+$" },
+        "isPublic": { "type": "boolean" },
+        "visibility": { "type": "string", "enum": ["public", "hidden"] },
+        "creatorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "creatorName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "creatorLevel": { "type": "integer" },
+        "creatorTier": { "type": "string", "enum": ["bronze_3", "bronze_2", "bronze_1", "silver_3", "silver_2", "silver_1", "gold_3", "gold_2", "gold_1", "platinum_3", "platinum_2", "platinum_1", "diamond_3", "diamond_2", "diamond_1", "master", "grandmaster", "challenger", "bronze", "silver", "gold", "platinum", "diamond"] },
+        "opponentId": { "type": "string", "maxLength": 128 },
+        "opponentName": { "type": "string", "maxLength": 100 },
+        "opponentLevel": { "type": "integer" },
+        "opponentTier": { "type": "string", "enum": ["", "bronze_3", "bronze_2", "bronze_1", "silver_3", "silver_2", "silver_1", "gold_3", "gold_2", "gold_1", "platinum_3", "platinum_2", "platinum_1", "diamond_3", "diamond_2", "diamond_1", "master", "grandmaster", "challenger", "bronze", "silver", "gold", "platinum", "diamond"] },
+        "targetFriendId": { "type": "string", "maxLength": 128 },
+        "testTitle": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "subject": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "questionCount": { "type": "integer" },
+        "items": { "type": "array" },
+        "status": { "type": "string", "enum": ["waiting", "in_progress", "completed"] },
+        "creatorSubmitted": { "type": "boolean" },
+        "creatorScore": { "type": "integer" },
+        "creatorCorrect": { "type": "integer" },
+        "creatorDurationSec": { "type": "integer" },
+        "opponentSubmitted": { "type": "boolean" },
+        "opponentScore": { "type": "integer" },
+        "opponentCorrect": { "type": "integer" },
+        "opponentDurationSec": { "type": "integer" },
+        "winnerId": { "type": "string", "maxLength": 128 },
+        "creatorRewardClaimed": { "type": "boolean" },
+        "opponentRewardClaimed": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "inviteCode", "isPublic", "visibility",
+        "creatorId", "creatorName", "creatorLevel", "creatorTier",
+        "opponentId", "opponentName", "opponentLevel", "opponentTier",
+        "targetFriendId", "testTitle", "subject", "questionCount", "items",
+        "status", "creatorSubmitted", "creatorScore", "creatorCorrect", "creatorDurationSec",
+        "opponentSubmitted", "opponentScore", "opponentCorrect", "opponentDurationSec",
+        "winnerId", "creatorRewardClaimed", "opponentRewardClaimed",
+        "createdAt", "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -261,6 +369,10 @@
       "schema": { "$ref": "#/entities/UserPrivateInfo" },
       "description": "Isolated PII storage accessible strictly by the document owner."
     },
+    "/users/{userId}/friends/{friendId}": {
+      "schema": { "$ref": "#/entities/FriendConnection" },
+      "description": "User's saved friends list for battles and friend-only leaderboard filtering."
+    },
     "/userAccounts/{userId}": {
       "schema": { "$ref": "#/entities/UserAccount" },
       "description": "User coin balance, tutorial state, and admin-managed account status."
@@ -268,6 +380,18 @@
     "/coinTransactions/{txId}": {
       "schema": { "$ref": "#/entities/CoinTransaction" },
       "description": "Immutable coin reward and spend ledger."
+    },
+    "/learnerProfiles/{userId}": {
+      "schema": { "$ref": "#/entities/LearnerProfile" },
+      "description": "Public non-PII XP, level, SP tier, and battle record for leaderboards and friend discovery."
+    },
+    "/events/{eventId}": {
+      "schema": { "$ref": "#/entities/AppEvent" },
+      "description": "Administrator-managed study events and announcements."
+    },
+    "/battles/{battleId}": {
+      "schema": { "$ref": "#/entities/FriendBattle" },
+      "description": "Real-time 1:1 friend quiz battle rooms."
     },
     "/tests/{testId}": {
       "schema": { "$ref": "#/entities/BlankTest" },

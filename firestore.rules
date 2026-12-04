@@ -421,6 +421,174 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidLearnerProfile(data, userId) {
+      return data.id is string
+        && data.id == userId
+        && isValidId(data.id)
+        && data.ownerId is string
+        && data.ownerId == userId
+        && isValidId(data.ownerId)
+        && data.displayName is string
+        && data.displayName.size() >= 1
+        && data.displayName.size() <= 100
+        && data.friendCode is string
+        && data.friendCode.size() >= 6
+        && data.friendCode.size() <= 16
+        && data.friendCode.matches('^[A-Z0-9]+$')
+        && data.xp is int
+        && data.xp >= 0
+        && data.xp <= 10000000
+        && data.level is int
+        && data.level >= 1
+        && data.level <= 500
+        && data.sp is int
+        && data.sp >= 0
+        && data.sp <= 10000000
+        && data.tier in ['bronze_3', 'bronze_2', 'bronze_1', 'silver_3', 'silver_2', 'silver_1', 'gold_3', 'gold_2', 'gold_1', 'platinum_3', 'platinum_2', 'platinum_1', 'diamond_3', 'diamond_2', 'diamond_1', 'master', 'grandmaster', 'challenger', 'bronze', 'silver', 'gold', 'platinum', 'diamond']
+        && data.battleWins is int
+        && data.battleWins >= 0
+        && data.battleWins <= 100000
+        && data.battleLosses is int
+        && data.battleLosses >= 0
+        && data.battleLosses <= 100000
+        && data.battlePlayed is int
+        && data.battlePlayed >= 0
+        && data.battlePlayed <= 100000
+        && data.totalStudiedBlanks is int
+        && data.totalStudiedBlanks >= 0
+        && data.totalStudiedBlanks <= 1000000
+        && data.testsCreated is int
+        && data.testsCreated >= 0
+        && data.testsCreated <= 100000
+        && data.visibility in ['public', 'hidden']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFriendConnection(data, userId, friendId) {
+      return data.id is string
+        && data.id == friendId
+        && isValidId(data.id)
+        && data.ownerId is string
+        && data.ownerId == userId
+        && isValidId(data.ownerId)
+        && data.friendUid is string
+        && data.friendUid == friendId
+        && isValidId(data.friendUid)
+        && data.friendUid != userId
+        && data.friendCode is string
+        && data.friendCode.size() >= 6
+        && data.friendCode.size() <= 16
+        && data.friendCode.matches('^[A-Z0-9]+$')
+        && data.displayName is string
+        && data.displayName.size() >= 1
+        && data.displayName.size() <= 100
+        && data.createdAt is timestamp;
+    }
+
+    function isValidAppEvent(data, eventId) {
+      return data.id is string
+        && data.id == eventId
+        && isValidId(data.id)
+        && data.authorId is string
+        && isValidId(data.authorId)
+        && data.authorName is string
+        && data.authorName.size() >= 1
+        && data.authorName.size() <= 100
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 120
+        && data.category in ['notice', 'challenge', 'reward', 'battle']
+        && data.summary is string
+        && data.summary.size() >= 1
+        && data.summary.size() <= 240
+        && data.content is string
+        && data.content.size() >= 1
+        && data.content.size() <= 4000
+        && data.rewardText is string
+        && data.rewardText.size() <= 160
+        && isValidDateKey(data.startDate)
+        && isValidDateKey(data.endDate)
+        && data.pinned is bool
+        && data.visibility in ['public', 'hidden']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFriendBattle(data, battleId) {
+      return data.id is string
+        && data.id == battleId
+        && isValidId(data.id)
+        && data.inviteCode is string
+        && data.inviteCode.size() >= 6
+        && data.inviteCode.size() <= 12
+        && data.inviteCode.matches('^[A-Z0-9]+$')
+        && data.isPublic is bool
+        && data.visibility in ['public', 'hidden']
+        && data.creatorId is string
+        && isValidId(data.creatorId)
+        && data.creatorName is string
+        && data.creatorName.size() >= 1
+        && data.creatorName.size() <= 100
+        && data.creatorLevel is int
+        && data.creatorLevel >= 1
+        && data.creatorLevel <= 500
+        && data.creatorTier in ['bronze_3', 'bronze_2', 'bronze_1', 'silver_3', 'silver_2', 'silver_1', 'gold_3', 'gold_2', 'gold_1', 'platinum_3', 'platinum_2', 'platinum_1', 'diamond_3', 'diamond_2', 'diamond_1', 'master', 'grandmaster', 'challenger', 'bronze', 'silver', 'gold', 'platinum', 'diamond']
+        && data.opponentId is string
+        && data.opponentId.size() <= 128
+        && (data.opponentId == '' || isValidId(data.opponentId))
+        && data.opponentName is string
+        && data.opponentName.size() <= 100
+        && data.opponentLevel is int
+        && data.opponentLevel >= 0
+        && data.opponentLevel <= 500
+        && data.opponentTier in ['', 'bronze_3', 'bronze_2', 'bronze_1', 'silver_3', 'silver_2', 'silver_1', 'gold_3', 'gold_2', 'gold_1', 'platinum_3', 'platinum_2', 'platinum_1', 'diamond_3', 'diamond_2', 'diamond_1', 'master', 'grandmaster', 'challenger', 'bronze', 'silver', 'gold', 'platinum', 'diamond']
+        && data.targetFriendId is string
+        && data.targetFriendId.size() <= 128
+        && (data.targetFriendId == '' || isValidId(data.targetFriendId))
+        && data.testTitle is string
+        && data.testTitle.size() >= 1
+        && data.testTitle.size() <= 120
+        && data.subject is string
+        && data.subject.size() >= 1
+        && data.subject.size() <= 60
+        && data.questionCount is int
+        && data.questionCount >= 1
+        && data.questionCount <= 15
+        && data.items is list
+        && data.items.size() >= 1
+        && data.items.size() <= 15
+        && data.items[0] is map
+        && data.status in ['waiting', 'in_progress', 'completed']
+        && data.creatorSubmitted is bool
+        && data.creatorScore is int
+        && data.creatorScore >= 0
+        && data.creatorScore <= 100
+        && data.creatorCorrect is int
+        && data.creatorCorrect >= 0
+        && data.creatorCorrect <= 100
+        && data.creatorDurationSec is int
+        && data.creatorDurationSec >= 0
+        && data.creatorDurationSec <= 3600
+        && data.opponentSubmitted is bool
+        && data.opponentScore is int
+        && data.opponentScore >= 0
+        && data.opponentScore <= 100
+        && data.opponentCorrect is int
+        && data.opponentCorrect >= 0
+        && data.opponentCorrect <= 100
+        && data.opponentDurationSec is int
+        && data.opponentDurationSec >= 0
+        && data.opponentDurationSec <= 3600
+        && data.winnerId is string
+        && data.winnerId.size() <= 128
+        && (data.winnerId == '' || data.winnerId == 'draw' || data.winnerId == data.creatorId || (data.opponentId != '' && data.winnerId == data.opponentId))
+        && data.creatorRewardClaimed is bool
+        && data.opponentRewardClaimed is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // --- Collection Rules ---
 
     match /users/{userId}/profile/{docId} {
@@ -843,6 +1011,237 @@ service cloud.firestore {
         && incoming().createdAt == request.time;
       allow update: if false;
       allow delete: if isAdminEmail() && isValidId(adminId);
+    }
+
+    match /learnerProfiles/{userId} {
+      allow get: if isValidId(userId) && isSignedIn() && (existing().visibility == 'public' || isOwner(userId) || isAdmin());
+      allow list: if isSignedIn() && (resource.data.visibility == 'public' || resource.data.ownerId == request.auth.uid || isAdminEmail());
+      allow create: if isSignedInVerified()
+        && isValidId(userId)
+        && (isOwner(userId) || isAdmin())
+        && incoming().keys().hasAll(['id', 'ownerId', 'displayName', 'friendCode', 'xp', 'level', 'sp', 'tier', 'battleWins', 'battleLosses', 'battlePlayed', 'totalStudiedBlanks', 'testsCreated', 'visibility', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['id', 'ownerId', 'displayName', 'friendCode', 'xp', 'level', 'sp', 'tier', 'battleWins', 'battleLosses', 'battlePlayed', 'totalStudiedBlanks', 'testsCreated', 'visibility', 'createdAt', 'updatedAt'])
+        && isValidLearnerProfile(incoming(), userId)
+        && incoming().xp == 0
+        && incoming().level == 1
+        && incoming().sp == 0
+        && incoming().tier in ['bronze_3', 'bronze']
+        && incoming().battleWins == 0
+        && incoming().battleLosses == 0
+        && incoming().battlePlayed == 0
+        && incoming().totalStudiedBlanks == 0
+        && incoming().testsCreated == 0
+        && (
+          incoming().visibility == 'public'
+          || (isAdmin() && incoming().visibility in ['public', 'hidden'])
+        )
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedInVerified()
+        && isValidId(userId)
+        && isValidLearnerProfile(incoming(), userId)
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().friendCode == existing().friendCode
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'xp', 'level', 'sp', 'tier', 'battleWins', 'battleLosses', 'battlePlayed', 'totalStudiedBlanks', 'testsCreated', 'visibility', 'updatedAt']))
+          || (
+            isOwner(userId)
+            && !isAccountSuspended()
+            && incoming().visibility == existing().visibility
+            && incoming().xp >= existing().xp
+            && incoming().xp <= existing().xp + 250
+            && incoming().sp >= existing().sp
+            && incoming().sp <= existing().sp + 200
+            && incoming().level >= existing().level
+            && incoming().level <= existing().level + 10
+            && incoming().battleWins >= existing().battleWins
+            && incoming().battleWins <= existing().battleWins + 1
+            && incoming().battleLosses >= existing().battleLosses
+            && incoming().battleLosses <= existing().battleLosses + 1
+            && incoming().battlePlayed >= existing().battlePlayed
+            && incoming().battlePlayed <= existing().battlePlayed + 1
+            && incoming().totalStudiedBlanks >= existing().totalStudiedBlanks
+            && incoming().totalStudiedBlanks <= existing().totalStudiedBlanks + 1000
+            && incoming().testsCreated >= existing().testsCreated
+            && incoming().testsCreated <= existing().testsCreated + 1
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'xp', 'level', 'sp', 'tier', 'battleWins', 'battleLosses', 'battlePlayed', 'totalStudiedBlanks', 'testsCreated', 'updatedAt'])
+          )
+        );
+      allow delete: if false;
+    }
+
+    match /users/{userId}/friends/{friendId} {
+      allow get: if isValidId(userId) && isValidId(friendId) && isOwner(userId);
+      allow list: if isOwner(userId);
+      allow create: if isSignedInVerified()
+        && isValidId(userId)
+        && isValidId(friendId)
+        && isOwner(userId)
+        && incoming().keys().hasAll(['id', 'ownerId', 'friendUid', 'friendCode', 'displayName', 'createdAt'])
+        && incoming().keys().hasOnly(['id', 'ownerId', 'friendUid', 'friendCode', 'displayName', 'createdAt'])
+        && isValidFriendConnection(incoming(), userId, friendId)
+        && exists(/databases/$(database)/documents/learnerProfiles/$(friendId))
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isSignedInVerified() && isValidId(userId) && isValidId(friendId) && isOwner(userId);
+    }
+
+    match /events/{eventId} {
+      allow get: if isValidId(eventId) && isSignedIn() && (existing().visibility == 'public' || isAdmin());
+      allow list: if isSignedIn() && (resource.data.visibility == 'public' || isAdminEmail());
+      allow create: if isAdmin()
+        && isValidId(eventId)
+        && incoming().keys().hasAll(['id', 'authorId', 'authorName', 'title', 'category', 'summary', 'content', 'rewardText', 'startDate', 'endDate', 'pinned', 'visibility', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['id', 'authorId', 'authorName', 'title', 'category', 'summary', 'content', 'rewardText', 'startDate', 'endDate', 'pinned', 'visibility', 'createdAt', 'updatedAt'])
+        && isValidAppEvent(incoming(), eventId)
+        && incoming().authorId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin()
+        && isValidId(eventId)
+        && isValidAppEvent(incoming(), eventId)
+        && incoming().id == existing().id
+        && incoming().authorId == existing().authorId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['authorName', 'title', 'category', 'summary', 'content', 'rewardText', 'startDate', 'endDate', 'pinned', 'visibility', 'updatedAt']);
+      allow delete: if isAdmin() && isValidId(eventId);
+    }
+
+    match /battles/{battleId} {
+      allow get: if isValidId(battleId)
+        && isSignedIn()
+        && (existing().visibility == 'public' || existing().creatorId == request.auth.uid || existing().opponentId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn()
+        && (resource.data.visibility == 'public' || resource.data.creatorId == request.auth.uid || resource.data.opponentId == request.auth.uid || isAdminEmail());
+      allow create: if isSignedInVerified()
+        && isValidId(battleId)
+        && (isAdmin() || !isAccountRestricted())
+        && incoming().keys().hasAll([
+          'id', 'inviteCode', 'isPublic', 'visibility',
+          'creatorId', 'creatorName', 'creatorLevel', 'creatorTier',
+          'opponentId', 'opponentName', 'opponentLevel', 'opponentTier',
+          'targetFriendId', 'testTitle', 'subject', 'questionCount', 'items',
+          'status', 'creatorSubmitted', 'creatorScore', 'creatorCorrect', 'creatorDurationSec',
+          'opponentSubmitted', 'opponentScore', 'opponentCorrect', 'opponentDurationSec',
+          'winnerId', 'creatorRewardClaimed', 'opponentRewardClaimed',
+          'createdAt', 'updatedAt'
+        ])
+        && incoming().keys().hasOnly([
+          'id', 'inviteCode', 'isPublic', 'visibility',
+          'creatorId', 'creatorName', 'creatorLevel', 'creatorTier',
+          'opponentId', 'opponentName', 'opponentLevel', 'opponentTier',
+          'targetFriendId', 'testTitle', 'subject', 'questionCount', 'items',
+          'status', 'creatorSubmitted', 'creatorScore', 'creatorCorrect', 'creatorDurationSec',
+          'opponentSubmitted', 'opponentScore', 'opponentCorrect', 'opponentDurationSec',
+          'winnerId', 'creatorRewardClaimed', 'opponentRewardClaimed',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidFriendBattle(incoming(), battleId)
+        && incoming().creatorId == request.auth.uid
+        && incoming().opponentId == ''
+        && incoming().opponentName == ''
+        && incoming().opponentLevel == 0
+        && incoming().opponentTier == ''
+        && incoming().status == 'waiting'
+        && incoming().visibility == 'public'
+        && incoming().creatorSubmitted == false
+        && incoming().opponentSubmitted == false
+        && incoming().winnerId == ''
+        && incoming().creatorRewardClaimed == false
+        && incoming().opponentRewardClaimed == false
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedInVerified()
+        && isValidId(battleId)
+        && isValidFriendBattle(incoming(), battleId)
+        && incoming().id == existing().id
+        && incoming().inviteCode == existing().inviteCode
+        && incoming().creatorId == existing().creatorId
+        && incoming().testTitle == existing().testTitle
+        && incoming().subject == existing().subject
+        && incoming().questionCount == existing().questionCount
+        && incoming().items == existing().items
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['visibility', 'updatedAt']))
+          || (
+            existing().status == 'waiting'
+            && existing().opponentId == ''
+            && request.auth.uid != existing().creatorId
+            && !isAccountSuspended()
+            && (existing().targetFriendId == '' || existing().targetFriendId == request.auth.uid)
+            && incoming().opponentId == request.auth.uid
+            && incoming().status == 'in_progress'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['opponentId', 'opponentName', 'opponentLevel', 'opponentTier', 'status', 'updatedAt'])
+          )
+          || (
+            existing().creatorId == request.auth.uid
+            && existing().status != 'completed'
+            && existing().creatorSubmitted == false
+            && !isAccountSuspended()
+            && incoming().creatorSubmitted == true
+            && incoming().opponentId == existing().opponentId
+            && incoming().opponentSubmitted == existing().opponentSubmitted
+            && incoming().opponentScore == existing().opponentScore
+            && incoming().opponentCorrect == existing().opponentCorrect
+            && incoming().opponentDurationSec == existing().opponentDurationSec
+            && incoming().creatorRewardClaimed == existing().creatorRewardClaimed
+            && incoming().opponentRewardClaimed == existing().opponentRewardClaimed
+            && (
+              (existing().opponentSubmitted == true && incoming().status == 'completed')
+              || (existing().opponentSubmitted == false && incoming().status == existing().status && incoming().winnerId == '')
+            )
+            && incoming().diff(existing()).affectedKeys().hasOnly(['creatorSubmitted', 'creatorScore', 'creatorCorrect', 'creatorDurationSec', 'status', 'winnerId', 'updatedAt'])
+          )
+          || (
+            existing().opponentId == request.auth.uid
+            && existing().status != 'completed'
+            && existing().opponentSubmitted == false
+            && !isAccountSuspended()
+            && incoming().opponentSubmitted == true
+            && incoming().creatorId == existing().creatorId
+            && incoming().creatorSubmitted == existing().creatorSubmitted
+            && incoming().creatorScore == existing().creatorScore
+            && incoming().creatorCorrect == existing().creatorCorrect
+            && incoming().creatorDurationSec == existing().creatorDurationSec
+            && incoming().creatorRewardClaimed == existing().creatorRewardClaimed
+            && incoming().opponentRewardClaimed == existing().opponentRewardClaimed
+            && (
+              (existing().creatorSubmitted == true && incoming().status == 'completed')
+              || (existing().creatorSubmitted == false && incoming().status == existing().status && incoming().winnerId == '')
+            )
+            && incoming().diff(existing()).affectedKeys().hasOnly(['opponentSubmitted', 'opponentScore', 'opponentCorrect', 'opponentDurationSec', 'status', 'winnerId', 'updatedAt'])
+          )
+          || (
+            existing().status == 'completed'
+            && incoming().status == 'completed'
+            && incoming().winnerId == existing().winnerId
+            && incoming().creatorScore == existing().creatorScore
+            && incoming().opponentScore == existing().opponentScore
+            && (
+              (
+                existing().creatorId == request.auth.uid
+                && existing().creatorRewardClaimed == false
+                && incoming().creatorRewardClaimed == true
+                && incoming().diff(existing()).affectedKeys().hasOnly(['creatorRewardClaimed', 'updatedAt'])
+              )
+              || (
+                existing().opponentId == request.auth.uid
+                && existing().opponentRewardClaimed == false
+                && incoming().opponentRewardClaimed == true
+                && incoming().diff(existing()).affectedKeys().hasOnly(['opponentRewardClaimed', 'updatedAt'])
+              )
+            )
+          )
+        );
+      allow delete: if isValidId(battleId)
+        && isSignedInVerified()
+        && ((existing().creatorId == request.auth.uid && existing().status == 'waiting' && existing().opponentId == '') || isAdmin());
     }
   }
 }
